@@ -1,0 +1,160 @@
+from enum import StrEnum
+from typing import Annotated, Literal
+from uuid import UUID
+
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    StringConstraints,
+    model_validator,
+)
+
+Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
+class Payload(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+
+class Source(StrEnum):
+    ALERT = "monitoring_alert"
+    QUESTION = "engineering_question"
+    ITERATION = "model_iteration"
+
+
+class Status(StrEnum):
+    ACCEPTED = "accepted"
+    ANALYZING = "analyzing"
+    ARCHIVED = "archived"
+
+
+class AdStage(StrEnum):
+    RECALL = "recall"
+    COARSE_RANKING = "coarse_ranking"
+    FINE_RANKING = "fine_ranking"
+    MIXED_RANKING = "mixed_ranking"
+    TRAFFIC_STRATEGY = "traffic_strategy"
+    CUSTOMER_STRATEGY = "customer_strategy"
+    BIDDING = "bidding"
+    AUTOMATION = "automation"
+
+
+class TaskRequest(Payload):
+    source: Source
+    objective: Text
+    scope: tuple[Text, ...] = Field(min_length=1)
+
+
+class Task(Payload):
+    task_id: UUID
+    request: TaskRequest
+    caller: Text
+    status: Status = Status.ACCEPTED
+
+    def advance(self, target: Status) -> "Task":
+        transitions = {Status.ACCEPTED: Status.ANALYZING, Status.ANALYZING: Status.ARCHIVED}
+        if transitions.get(self.status) != target:
+            raise ValueError(f"Invalid task transition: {self.status} -> {target}")
+        return self.model_copy(update={"status": target})
+
+
+class KnowledgeCitation(Payload):
+    source: Text
+    version: Text
+    fragment: Text
+    fragment_id: Text
+    corpus_version: Text | None = None
+
+
+class Evidence(Payload):
+    stage: AdStage
+    metric_slices: tuple[dict[str, JsonValue], ...] = ()
+    traces: tuple[dict[str, JsonValue], ...] = ()
+    citations: tuple[KnowledgeCitation, ...] = ()
+    anomalies: tuple[Text, ...] = ()
+    gaps: tuple[Text, ...] = ()
+
+
+class DocumentKind(StrEnum):
+    EXPERIMENT = "experiment"
+    REMEDIATION = "remediation"
+
+
+class DocumentStatus(StrEnum):
+    PENDING = "pending_approval"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    EXECUTED = "executed"
+
+
+class ApprovalTarget(Payload):
+    task_id: UUID
+    kind: DocumentKind
+    document_id: UUID
+    version: int = Field(ge=1)
+    scope: tuple[Text, ...] = Field(min_length=1)
+
+
+class Approval(Payload):
+    target: ApprovalTarget
+    approver: Text
+    approved: bool
+
+
+class ExperimentDesign(Payload):
+    hypothesis: Text
+    buckets: tuple[Text, ...] = Field(min_length=2)
+    core_metrics: tuple[Text, ...] = Field(min_length=1)
+    guardrail_metrics: tuple[Text, ...] = Field(min_length=1)
+    stop_conditions: tuple[Text, ...] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _unique_buckets(self) -> "ExperimentDesign":
+        if len(set(self.buckets)) != len(self.buckets):
+            raise ValueError("Experiment buckets must be distinct")
+        return self
+
+
+class ExperimentOrder(Payload):
+    target: ApprovalTarget
+    design: ExperimentDesign
+    status: Literal[DocumentStatus.PENDING, DocumentStatus.RUNNING, DocumentStatus.COMPLETED] = (
+        DocumentStatus.PENDING
+    )
+
+    def advance(self, target: DocumentStatus) -> "ExperimentOrder":
+        transitions = {
+            DocumentStatus.PENDING: DocumentStatus.RUNNING,
+            DocumentStatus.RUNNING: DocumentStatus.COMPLETED,
+        }
+        if transitions.get(self.status) != target:
+            raise ValueError(f"Invalid experiment transition: {self.status} -> {target}")
+        return self.model_copy(update={"status": target})
+
+
+class RemediationDesign(Payload):
+    scope: tuple[Text, ...] = Field(min_length=1)
+    change: dict[str, JsonValue] = Field(min_length=1)
+    rollback_conditions: tuple[Text, ...] = Field(min_length=1)
+
+
+class RemediationPlan(Payload):
+    target: ApprovalTarget
+    design: RemediationDesign
+    status: Literal[DocumentStatus.PENDING, DocumentStatus.EXECUTED] = DocumentStatus.PENDING
+
+    def advance(self) -> "RemediationPlan":
+        if self.status != DocumentStatus.PENDING:
+            raise ValueError(f"Invalid remediation transition from {self.status}")
+        return self.model_copy(update={"status": DocumentStatus.EXECUTED})
+
+
+class Report(Payload):
+    attribution: tuple[Text, ...]
+    evidence_strength: Literal["insufficient", "weak", "moderate", "strong"]
+    recommendations: tuple[Text, ...]
+    missing_data: tuple[Text, ...]
+    experiment: dict[str, JsonValue] | None = None
+    remediation: dict[str, JsonValue] | None = None

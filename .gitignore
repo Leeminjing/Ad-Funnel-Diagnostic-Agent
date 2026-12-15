@@ -1,0 +1,10 @@
+/SKILL/
+/AGENTS.md
+/DecisionTree.md
+/DecisionTreeHistory.md
+/ToDo.md
+/ObjectNFunction.md
+/config.yaml
+/.venv/
+/.pytest_cache/
+__pycache__/
