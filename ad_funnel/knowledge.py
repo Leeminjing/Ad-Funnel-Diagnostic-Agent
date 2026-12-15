@@ -10,8 +10,8 @@ import httpx
 from psycopg.types.json import Jsonb
 from pydantic import Field
 
-from .storage import Store
-from .task import KnowledgeCitation, Payload, Text
+from .artifacts.storage import Store
+from .artifacts.task import KnowledgeCitation, Payload, Text
 
 CASE_REVIEW_SOURCE_PREFIX = "ad-funnel-case:"
 

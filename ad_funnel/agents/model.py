@@ -5,8 +5,8 @@ from typing import TypeVar
 import httpx
 from pydantic import ValidationError
 
-from .storage import Store
-from .task import Payload, Task
+from ..artifacts.storage import Store
+from ..artifacts.task import Payload, Task
 
 Result = TypeVar("Result", bound=Payload)
 

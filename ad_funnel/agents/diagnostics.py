@@ -3,11 +3,11 @@ import json
 import pandas as pd
 from pydantic import JsonValue
 
-from .gateway import Gateway, Operation
-from .knowledge import KnowledgeBase
+from ..artifacts.task import AdStage, Evidence, Payload, Task, Text
+from ..gateway import Gateway, Operation
+from ..knowledge import KnowledgeBase
 from .model import DeepSeek
 from .orchestrator import AnalysisPlan
-from .task import AdStage, Evidence, Payload, Task, Text
 
 
 class _StageDiagnosis(Payload):

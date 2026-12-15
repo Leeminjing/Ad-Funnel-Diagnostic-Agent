@@ -5,8 +5,8 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
-from ad_funnel.model import DeepSeek
-from ad_funnel.task import Payload, Source, Task, TaskRequest
+from ad_funnel.agents.model import DeepSeek
+from ad_funnel.artifacts.task import Payload, Source, Task, TaskRequest
 
 
 class _Finding(Payload):

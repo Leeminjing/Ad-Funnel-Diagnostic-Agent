@@ -5,11 +5,11 @@ import pandas as pd
 from pydantic import Field, JsonValue
 from scipy.stats import ttest_ind_from_stats
 
-from .gateway import Gateway, Operation
-from .knowledge import KnowledgeBase
+from ..artifacts.task import Evidence, ExperimentDesign, ExperimentOrder, Payload, Task, Text
+from ..gateway import Gateway, Operation
+from ..knowledge import KnowledgeBase
 from .model import DeepSeek
 from .orchestrator import AnalysisPlan, Assessment
-from .task import Evidence, ExperimentDesign, ExperimentOrder, Payload, Task, Text
 
 
 class _Baseline(Payload):

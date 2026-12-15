@@ -5,8 +5,8 @@ from uuid import uuid4
 import pytest
 from psycopg.types.json import Jsonb
 
-from ad_funnel import storage
-from ad_funnel.task import (
+from ad_funnel.artifacts import storage
+from ad_funnel.artifacts.task import (
     AdStage,
     ApprovalTarget,
     DocumentKind,

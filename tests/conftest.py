@@ -6,7 +6,7 @@ import pytest
 from psycopg import AsyncConnection, sql
 from psycopg.conninfo import make_conninfo
 
-from ad_funnel.storage import Store
+from ad_funnel.artifacts.storage import Store
 
 
 def pytest_asyncio_loop_factories(config, item):

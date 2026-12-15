@@ -6,9 +6,9 @@ from temporalio.common import RetryPolicy
 from temporalio.exceptions import ApplicationError
 
 with workflow.unsafe.imports_passed_through():
-    from .orchestrator import AnalysisPlan, Assessment, Branch
-    from .research import ExperimentDesigns, ExperimentResults
-    from .task import (
+    from ..agents.orchestrator import AnalysisPlan, Assessment, Branch
+    from ..agents.research import ExperimentDesigns, ExperimentResults
+    from ..artifacts.task import (
         Approval,
         ApprovalTarget,
         DocumentKind,

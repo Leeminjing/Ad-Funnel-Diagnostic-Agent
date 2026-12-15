@@ -3,7 +3,7 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
-from ad_funnel.task import ExperimentDesign, Source, Status, Task, TaskRequest
+from ad_funnel.artifacts.task import ExperimentDesign, Source, Status, Task, TaskRequest
 
 
 def test_task_progresses_through_analysis_before_archiving():

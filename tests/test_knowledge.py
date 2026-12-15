@@ -5,9 +5,9 @@ from uuid import uuid4
 import httpx
 import pytest
 
+from ad_funnel.artifacts.task import Report, Source, Task, TaskRequest
 from ad_funnel.evaluation import Evaluation, Review
 from ad_funnel.knowledge import Document, KnowledgeBase, LabeledQuery, SourceKind
-from ad_funnel.task import Report, Source, Task, TaskRequest
 
 
 class _TestVectors:

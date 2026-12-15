@@ -9,14 +9,14 @@ from opentelemetry.sdk.metrics import MeterProvider
 from prometheus_client import CollectorRegistry, generate_latest
 from psycopg.types.json import Jsonb
 
-from .diagnostics import ChainDiagnosis
+from .agents.diagnostics import ChainDiagnosis
+from .agents.model import DeepSeek
+from .agents.orchestrator import Orchestrator
+from .agents.research import AutoResearch
+from .artifacts.storage import Store
+from .artifacts.task import Payload, Report, Task, Text
 from .gateway import Operation
 from .knowledge import CASE_REVIEW_SOURCE_PREFIX, Document, KnowledgeBase, SourceKind
-from .model import DeepSeek
-from .orchestrator import Orchestrator
-from .research import AutoResearch
-from .storage import Store
-from .task import Payload, Report, Task, Text
 
 
 class Observability:

@@ -12,18 +12,18 @@ from temporalio.client import Client
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.worker import Worker
 
-from .activities import Activities
+from .agents.diagnostics import ChainDiagnosis
+from .agents.model import DeepSeek
+from .agents.orchestrator import Orchestrator
+from .agents.research import AutoResearch
 from .api import router
-from .diagnostics import ChainDiagnosis
+from .artifacts.storage import Store
+from .artifacts.task import Payload, Text
 from .evaluation import Evaluation, Observability
 from .gateway import Gateway, Operation, Platform
 from .knowledge import KnowledgeBase, QwenEmbedding
-from .model import DeepSeek
-from .orchestrator import Orchestrator
-from .research import AutoResearch
-from .storage import Store
-from .task import Payload, Text
-from .workflow import TASK_QUEUE, DiagnosisWorkflow
+from .orchestration.activities import Activities
+from .orchestration.workflow import TASK_QUEUE, DiagnosisWorkflow
 
 logger = logging.getLogger(__name__)
 

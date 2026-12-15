@@ -3,8 +3,8 @@ from enum import StrEnum
 from typing import Protocol
 from uuid import UUID
 
-from .storage import Store
-from .task import Approval, DocumentKind, Task
+from .artifacts.storage import Store
+from .artifacts.task import Approval, DocumentKind, Task
 
 
 class Platform(StrEnum):

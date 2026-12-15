@@ -2,8 +2,7 @@ from enum import StrEnum
 
 from pydantic import AwareDatetime, Field, JsonValue, model_validator
 
-from .model import DeepSeek
-from .task import (
+from ..artifacts.task import (
     AdStage,
     Evidence,
     EvidenceStrength,
@@ -13,6 +12,7 @@ from .task import (
     Task,
     Text,
 )
+from .model import DeepSeek
 
 
 class AnalysisPlan(Payload):

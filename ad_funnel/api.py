@@ -9,9 +9,7 @@ from temporalio.client import RPCError, RPCStatusCode, WorkflowUpdateFailedError
 from temporalio.common import WorkflowIDReusePolicy
 from temporalio.exceptions import WorkflowAlreadyStartedError
 
-from .evaluation import Review
-from .knowledge import Document, LabeledQuery
-from .task import (
+from .artifacts.task import (
     Approval,
     ApprovalTarget,
     Payload,
@@ -21,7 +19,9 @@ from .task import (
     TaskRequest,
     Text,
 )
-from .workflow import TASK_QUEUE, DiagnosisWorkflow
+from .evaluation import Review
+from .knowledge import Document, LabeledQuery
+from .orchestration.workflow import TASK_QUEUE, DiagnosisWorkflow
 
 router = APIRouter()
 
