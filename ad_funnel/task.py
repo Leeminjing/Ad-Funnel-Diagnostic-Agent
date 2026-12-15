@@ -12,6 +12,7 @@ from pydantic import (
 )
 
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+EvidenceStrength = Literal["insufficient", "weak", "moderate", "strong"]
 
 
 class Payload(BaseModel):
@@ -153,7 +154,7 @@ class RemediationPlan(Payload):
 
 class Report(Payload):
     attribution: tuple[Text, ...]
-    evidence_strength: Literal["insufficient", "weak", "moderate", "strong"]
+    evidence_strength: EvidenceStrength
     recommendations: tuple[Text, ...]
     missing_data: tuple[Text, ...]
     experiment: dict[str, JsonValue] | None = None

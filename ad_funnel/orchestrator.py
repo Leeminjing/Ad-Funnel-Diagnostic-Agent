@@ -3,7 +3,16 @@ from enum import StrEnum
 from pydantic import AwareDatetime, Field, JsonValue, model_validator
 
 from .model import DeepSeek
-from .task import AdStage, Evidence, Payload, RemediationDesign, Report, Task, Text
+from .task import (
+    AdStage,
+    Evidence,
+    EvidenceStrength,
+    Payload,
+    RemediationDesign,
+    Report,
+    Task,
+    Text,
+)
 
 
 class AnalysisPlan(Payload):
@@ -32,7 +41,7 @@ class Branch(StrEnum):
 class Assessment(Payload):
     branch: Branch
     attribution: tuple[Text, ...]
-    evidence_strength: Text
+    evidence_strength: EvidenceStrength
     recommendations: tuple[Text, ...]
     gaps: tuple[Text, ...]
 
@@ -40,8 +49,6 @@ class Assessment(Payload):
     def _needs_data(self) -> "Assessment":
         if self.branch == Branch.INSUFFICIENT and not self.gaps:
             raise ValueError("An insufficient assessment must identify missing data")
-        if self.evidence_strength not in {"insufficient", "weak", "moderate", "strong"}:
-            raise ValueError("Evidence strength must be classified")
         if (self.evidence_strength == "insufficient") != (self.branch == Branch.INSUFFICIENT):
             raise ValueError("An insufficient assessment cannot select an action")
         return self
