@@ -9,7 +9,7 @@ import pytest
 from ad_funnel.benchmark.cases import BenchmarkCase, CaseAnswer
 from ad_funnel.benchmark.runner import BenchmarkRunner
 from ad_funnel.benchmark.scenarios import _read_scenarios
-from ad_funnel.benchmark.scoring import score_predictions
+from ad_funnel.benchmark.scoring import compare_runs, score_predictions
 
 
 def test_formal_scenario_spec_has_all_strata():
@@ -169,3 +169,92 @@ async def test_execution_resumes_without_reading_answers_or_redoing_finished_gro
     initial = json.loads((result / "metrics.json").read_text())
     assert runner._score() == result
     assert json.loads((result / "metrics.json").read_text()) == initial
+    frozen = result / "predictions.jsonl"
+    frozen.write_bytes(frozen.read_bytes().removesuffix(b"\n") + b" \n")
+    with pytest.raises(ValueError, match="Frozen prediction checksum mismatch"):
+        runner._score()
+
+
+@pytest.mark.parametrize(
+    "window,value,owner,hit",
+    [
+        ("current", 0.3, "task", True),
+        ("baseline", 0.6, "task", False),
+        ("current", 0.4, "task", False),
+        ("current", 0.3, "foreign", False),
+    ],
+)
+def test_evidence_top1_requires_current_task_metric_window_and_value(
+    window, value, owner, hit
+):
+    answer = CaseAnswer(
+        case_id="case",
+        kind="single",
+        source_snapshot="source",
+        causes=("bidding",),
+        metrics={"current.win_rate": 0.3, "baseline.win_rate": 0.6},
+        expected_evidence={"bidding": "win_rate"},
+        direction={"win_rate": "down"},
+    )
+    execution = {"case_id": "case", "group": "D", "repeat": 1}
+    observed = {"metric": "win_rate", "dimensions": {"window": window}, "value": value}
+    query = {"current": {"start": "2027-01-02"}, "baseline": {"start": "2027-01-01"}}
+    prediction = {
+        **execution,
+        "task_id": "task",
+        "query": query,
+        "evidence": {
+            "citation": {**observed, "task_id": owner, "window_bounds": query[window]}
+        },
+        "report": {
+            "attribution": [],
+            "recommendations": [],
+            "missing_data": [],
+            "evidence_strength": "weak",
+            "diagnosis": [
+                {
+                    "rank": 1,
+                    "cause_code": "bidding",
+                    "stage": "bidding",
+                    "finding": "Observed win rate decline",
+                    "evidence_strength": "weak",
+                    "evidence_ids": ["citation"],
+                    "observations": [{**observed, "evidence_id": "citation"}],
+                }
+            ],
+        },
+    }
+    rows, groups = score_predictions(
+        [prediction], {"case": answer}, [execution], enhanced=True
+    )
+    assert rows[0]["top1"] is True
+    assert rows[0]["evidence_top1"] is hit
+    assert groups["D"]["evidence_top1"] == float(hit)
+
+
+def test_version_comparison_pairs_repeats_and_rejects_incompatible_keys():
+    old = [
+        {
+            "case_id": case,
+            "group": group,
+            "repeat": repeat,
+            "kind": "single",
+            "dataset": "ipinyou",
+            "cluster": f"source-{case}",
+            "expected_causes": ["bidding"],
+            "evidence_top1": False,
+        }
+        for case in ("one", "two")
+        for group in "ABCD"
+        for repeat in (1, 2)
+    ]
+    new = [{**row, "evidence_top1": row["group"] == "D"} for row in reversed(old)]
+    comparison = compare_runs(old, new)
+    paired = comparison["contrasts"]["D1-D0"]["all"]["evidence_top1"]
+    assert paired["cases"] == paired["clusters"] == 2
+    assert paired["difference"] == 1
+    assert paired["confidence_95pct"] == [1, 1]
+    with pytest.raises(ValueError, match="matching case"):
+        compare_runs(old, new[:-1])
+    with pytest.raises(ValueError, match="strata or answers"):
+        compare_runs(old, [{**new[0], "expected_causes": ["traffic_mix"]}, *new[1:]])

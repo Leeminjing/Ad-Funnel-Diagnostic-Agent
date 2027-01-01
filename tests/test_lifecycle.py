@@ -116,7 +116,9 @@ def _model_handler(branch, multiple, plan_status):
                 "stages": [],
             }
         elif instruction.startswith("Diagnose only"):
-            if payload["messages"][-1]["role"] == "user":
+            if "tools" not in payload and payload["messages"][-1]["role"] == "user":
+                result = {"anomalies": ["CTR fell"], "gaps": []}
+            elif payload["messages"][-1]["role"] == "user":
                 assert {tool["function"]["name"] for tool in payload["tools"]} == {
                     "metrics",
                     "traces",

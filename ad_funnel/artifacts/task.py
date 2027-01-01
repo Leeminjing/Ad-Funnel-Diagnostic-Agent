@@ -69,6 +69,41 @@ class KnowledgeCitation(Payload):
     corpus_version: Text | None = None
 
 
+class MetricObservation(Payload):
+    evidence_id: Text
+    metric: Text
+    dimensions: dict[str, JsonValue]
+    value: float
+
+
+class MetricChange(Payload):
+    metric: Text
+    dimensions: dict[str, JsonValue]
+    current: float | None = None
+    baseline: float | None = None
+    delta: float | None = None
+    direction: Literal["up", "down", "flat"] | None = None
+    relative_delta: float | None = None
+    evidence_ids: tuple[Text, ...] = ()
+    gaps: tuple[Text, ...] = ()
+
+
+class StageHypothesis(Payload):
+    finding: Text
+    evidence_ids: tuple[Text, ...] = Field(min_length=1)
+    counterevidence_ids: tuple[Text, ...] = ()
+    gaps: tuple[Text, ...] = ()
+
+
+class StageAnalysis(Payload):
+    changes: tuple[MetricChange, ...] = ()
+    contributions: tuple[dict[str, JsonValue], ...] = ()
+    hypotheses: tuple[StageHypothesis, ...] = ()
+    evidence_ids: tuple[Text, ...] = ()
+    counterevidence_ids: tuple[Text, ...] = ()
+    scope: tuple[Text, ...] = ()
+
+
 class Evidence(Payload):
     stage: AdStage
     metric_slices: tuple[dict[str, JsonValue], ...] = ()
@@ -77,6 +112,7 @@ class Evidence(Payload):
     anomalies: tuple[Text, ...] = ()
     gaps: tuple[Text, ...] = ()
     evidence_id: Text | None = None
+    analysis: StageAnalysis | None = None
 
 
 class DocumentKind(StrEnum):
@@ -164,6 +200,24 @@ class DiagnosisFinding(Payload):
     contribution: float | None = None
     evidence_strength: EvidenceStrength
     missing_data: tuple[Text, ...] = ()
+    counterevidence_ids: tuple[Text, ...] = ()
+    scope: tuple[Text, ...] = ()
+    observations: tuple[MetricObservation, ...] = ()
+
+    @model_validator(mode="after")
+    def _consistent_references(self) -> "DiagnosisFinding":
+        support, counter = set(self.evidence_ids), set(self.counterevidence_ids)
+        if (
+            len(support) != len(self.evidence_ids)
+            or len(counter) != len(self.counterevidence_ids)
+            or support & counter
+        ):
+            raise ValueError("Support and counterevidence must be distinct")
+        if any(item.evidence_id not in support | counter for item in self.observations):
+            raise ValueError("An observed metric must reference the finding's evidence")
+        if self.observations and self.evidence_strength == "insufficient":
+            raise ValueError("Insufficient evidence cannot support a candidate cause")
+        return self
 
 
 class Report(Payload):
@@ -185,4 +239,10 @@ class Report(Payload):
             raise ValueError("Diagnosis causes must be distinct")
         if self.evidence_strength == "insufficient" and items:
             raise ValueError("Insufficient evidence cannot support a candidate cause")
+        strengths = ("insufficient", "weak", "moderate", "strong")
+        levels = tuple(strengths.index(item.evidence_strength) for item in items)
+        if any(item.observations for item in items) and levels != tuple(
+            sorted(levels, reverse=True)
+        ):
+            raise ValueError("Diagnosis must be ordered by evidence strength")
         return self

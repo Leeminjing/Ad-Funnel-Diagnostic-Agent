@@ -106,13 +106,34 @@ class Evaluation:
             raise LookupError("There is no archived case for this task")
         case = cases[0]
         task = Task(task_id=task_id, caller=case["caller"], request=case["request"])
+
+        def request_key(operation, payload):
+            if operation == Operation.MODEL_BASELINE and "plan" in payload:
+                payload = {
+                    **payload,
+                    "plan": {
+                        key: value
+                        for key, value in payload["plan"].items()
+                        if key != "offline_summary"
+                    },
+                }
+            return operation, json.dumps(payload, sort_keys=True)
+
         recorded = {
-            (call["operation"], json.dumps(call["input"], sort_keys=True)): call[
-                "result"
-            ]
+            request_key(call["operation"], call["input"]): call["result"]
             for call in case["tools"]
             if call["outcome"] == "succeeded"
         }
+        metric_ids = {}
+        for (operation, _), result in recorded.items():
+            if operation == Operation.METRIC_SLICES:
+                for row in result.get("slices", []):
+                    if row.get("evidence_id"):
+                        key = json.dumps(
+                            {k: v for k, v in row.items() if k != "evidence_id"},
+                            sort_keys=True,
+                        )
+                        metric_ids[key] = row["evidence_id"]
         empty_results = {
             Operation.METRIC_SLICES: {"slices": []},
             Operation.LINK_TRACES: {"traces": []},
@@ -130,10 +151,25 @@ class Evaluation:
                 "task_id": str(task.task_id),
                 "scope": list(task.request.scope),
             }
-            result = recorded.get((operation, json.dumps(payload, sort_keys=True)))
+            result = recorded.get(request_key(operation, payload))
             if result is None:
                 missing.append({"operation": operation, "input": arguments})
                 return empty_results[operation]
+            if operation == Operation.MODEL_BASELINE and "window_totals" not in result:
+                # The historical adapter gave baseline rows a different ID from the archived slices.
+                rows = []
+                for row in result.get("observations", []):
+                    key = json.dumps(
+                        {k: v for k, v in row.items() if k != "evidence_id"},
+                        sort_keys=True,
+                    )
+                    if key in metric_ids:
+                        rows.append({**row, "evidence_id": metric_ids[key]})
+                    else:
+                        rows.append(
+                            {k: v for k, v in row.items() if k != "evidence_id"}
+                        )
+                return {**result, "observations": rows}
             return result
 
         model = SimpleNamespace(ask=partial(self._model.ask, record=False))

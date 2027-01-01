@@ -6,3 +6,10 @@
 {"query":"How should immature conversion cohorts be compared?","documents":["benchmark-v1-delay"]}
 {"query":"What assumptions are needed for testing an observed rate change?","documents":["benchmark-v1-experiment"]}
 {"query":"What data is needed to evaluate calibration?","documents":["benchmark-v1-calibration"]}
+{"query":"召回候选突然减少，怎么区分候选来源缺失和抽样覆盖变化？","documents":["diagnosis-v2-retrieval","benchmark-v1-reco"]}
+{"query":"Do changes in rejected pre-scorer examples establish a pruning regression?","documents":["diagnosis-v2-coarse-ranking","benchmark-v1-reco"]}
+{"query":"Observed relevance shifts after scoring with stable upstream supply. What should be checked before blaming a model deployment?","documents":["diagnosis-v2-fine-ranking","benchmark-v1-calibration"]}
+{"query":"Fine scores look stable but fewer previously selected items become visible. How can ranking be distinguished from exposure allocation?","documents":["diagnosis-v2-reranking","benchmark-v1-selection","diagnosis-v2-fine-ranking"]}
+{"query":"How do we distinguish customer caps from an automatic pacing intervention if observed bid volume falls for both?","documents":["diagnosis-v2-policy"]}
+{"query":"Win rate and CTR both fell. How do we distinguish traffic composition from auction competition with exposure-only logs?","documents":["diagnosis-v2-price","benchmark-v1-rtb","benchmark-v1-mix"]}
+{"query":"为何新近的点击队列 CPA 上升？如何核查点击口径和转化回传延迟？","documents":["diagnosis-v2-reporting-lag","benchmark-v1-delay","benchmark-v1-cost"]}

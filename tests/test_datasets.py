@@ -70,7 +70,9 @@ def test_zero_denominator_and_empty_windows_are_unavailable(ipinyou_snapshot):
         current, empty, scope="3358", metrics=("ctr", "cvr"), dimension="region"
     )
     assert any(
-        row["reason"] == "zero_denominator" and row["value"] is None
+        row["reason"] == "zero_denominator"
+        and row["value"] is None
+        and row["denominator"] == 0
         for row in result["slices"]
     )
     assert any(
@@ -101,5 +103,19 @@ def test_recflow_counts_stage_samples_and_separate_exposure_feedback(recflow_sna
         "pass_rate": None,
     }
     assert result["basis"] == "stage_sample_counts_and_real_exposure_feedback"
+    rows = {
+        item["metric"]: item
+        for item in result["slices"]
+        if item["dimensions"]["window"] == "current"
+    }
+    assert rows["effective_view_rate"]["numerator"] == 1
+    assert rows["effective_view_rate"]["denominator"] == 2
+    assert rows["coarse_neg"]["unit"] == "sampled_candidate"
+    assert result["trace_coverage"] == {
+        "window": "current",
+        "kind": "sample",
+        "returned": 1,
+        "limit": 4,
+    }
     assert len(result["traces"]) == 1
     assert len(result["traces"][0]["candidates"]) == 5

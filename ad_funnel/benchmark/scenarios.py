@@ -11,7 +11,7 @@ Kind = Literal["history", "single", "multiple", "normal", "insufficient"]
 
 
 class Scenario(Payload):
-    id: str = Field(pattern=r"^(IPY|REC)-[0-9-]+$")
+    id: str = Field(pattern=r"^(?:(?:IPY|REC)-[0-9-]+|B-[0-9a-f]{16})$")
     kind: Kind
     dataset: Literal["ipinyou", "recflow"]
     seed: int = Field(ge=0)
@@ -34,13 +34,18 @@ def _read_scenarios(path: Path) -> ScenarioSet:
         "normal": 15,
         "insufficient": 10,
     }
-    if by_kind != required or len({case.id for case in spec.cases}) != sum(
-        required.values()
-    ):
+    if not spec.cases or len({case.id for case in spec.cases}) != len(spec.cases):
+        raise ValueError("Case identities must be unique in a nonempty specification")
+    legacy = spec.version == "industrial-v2"
+    if legacy and by_kind != required:
         raise ValueError(
             "The formal scenario set must have 100 unique cases in the declared strata"
         )
     for case in spec.cases:
+        if case.id.startswith("B-") == legacy or (not legacy and case.window):
+            raise ValueError(
+                "Blind cases require opaque IDs and balanced source windows"
+            )
         sizes = {
             "history": 0,
             "normal": 0,
@@ -53,6 +58,23 @@ def _read_scenarios(path: Path) -> ScenarioSet:
             or len(case.interventions) != sizes[case.kind]
         ):
             raise ValueError(f"{case.id} has incompatible interventions")
-        if ("evidence_missing" in case.interventions) != (case.kind == "insufficient"):
+        unavailable = {"evidence_missing", "indistinguishable_policy"}
+        if bool(unavailable.intersection(case.interventions)) != (
+            case.kind == "insufficient"
+        ):
             raise ValueError(f"{case.id} would mix insufficiency and cause labels")
+        if not legacy and {
+            "customer_policy",
+            "automation",
+            "conversion_delay",
+        }.intersection(case.interventions):
+            raise ValueError(
+                f"{case.id} requires distinguishable policy or mature conversion observations"
+            )
+        if "indistinguishable_policy" in case.interventions and (
+            legacy or case.dataset != "ipinyou"
+        ):
+            raise ValueError(
+                f"{case.id} cannot represent an indistinguishable policy case"
+            )
     return spec

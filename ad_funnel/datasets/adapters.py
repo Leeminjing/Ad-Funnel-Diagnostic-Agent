@@ -1,12 +1,38 @@
 import asyncio
 from dataclasses import dataclass
 
+from ..artifacts.task import AdStage
 from ..gateway import Operation
 from .snapshot import DatasetSnapshot, ObservationWindow, _fingerprint
 
 _READS = frozenset(
     {Operation.METRIC_SLICES, Operation.LINK_TRACES, Operation.MODEL_BASELINE}
 )
+_STAGE_METRICS = {
+    AdStage.RECALL: {"candidate_samples"},
+    AdStage.COARSE_RANKING: {"candidate_samples", "prerank_neg", "coarse_neg"},
+    AdStage.FINE_RANKING: {
+        "candidate_samples",
+        "rank_pos",
+        "rank_neg",
+        "effective_view_rate",
+    },
+    AdStage.MIXED_RANKING: {
+        "rerank_pos",
+        "rerank_neg",
+        "realshow",
+        "effective_view_rate",
+    },
+    AdStage.BIDDING: {"win_rate", "impressions", "spend", "cpm", "cpc", "ctr"},
+    AdStage.CUSTOMER_STRATEGY: {"impressions", "win_rate", "spend"},
+    AdStage.AUTOMATION: {"cvr", "cpa", "conversions", "spend"},
+}
+_RANKING = {
+    AdStage.RECALL,
+    AdStage.COARSE_RANKING,
+    AdStage.FINE_RANKING,
+    AdStage.MIXED_RANKING,
+}
 
 
 @dataclass(frozen=True)
@@ -89,17 +115,31 @@ class DatasetPlatformAdapter:
                 "dimension",
                 "scope",
                 "basis",
+                "group_coverage",
+                "trace_coverage",
             )
         }
         labels = {
             "scope": payload["scope"],
             "snapshot": observed["snapshot"],
             "task_id": payload["task_id"],
-            "stage": payload.get("stage"),
         }
+        stage = AdStage(payload["stage"]) if payload.get("stage") else None
         if operation == Operation.LINK_TRACES:
             records = observed["traces"]
-            if "link_traces" in query.snapshot.manifest["coverage"].get("masked", ()):
+            if (
+                "link_traces" in query.snapshot.manifest["coverage"].get("masked", ())
+                or (observed["source"] == "ipinyou" and stage in _RANKING)
+                or (
+                    observed["source"] == "recflow"
+                    and stage
+                    in {
+                        AdStage.BIDDING,
+                        AdStage.CUSTOMER_STRATEGY,
+                        AdStage.AUTOMATION,
+                    }
+                )
+            ):
                 records = []
             return {
                 "traces": [
@@ -112,21 +152,45 @@ class DatasetPlatformAdapter:
                 ],
                 "gaps": [] if records else ["link_traces_unavailable"],
             }
-        slices = [
-            {
+        slices = []
+        top_groups = tuple(
+            dict.fromkeys(
+                record["dimensions"][query.dimension]
+                for record in observed["slices"]
+                if query.dimension in record["dimensions"]
+            )
+        )[:8]
+        for record in observed["slices"]:
+            dimensions = record["dimensions"]
+            if (
+                stage in _STAGE_METRICS
+                and record["metric"] not in _STAGE_METRICS[stage]
+            ):
+                continue
+            if (
+                stage is not None
+                and len(dimensions) > 1
+                and dimensions.get(query.dimension) not in top_groups
+            ):
+                continue
+            observation = {
                 **record,
-                "evidence_id": _fingerprint([labels, record]),
+                "window": observed["windows"][dimensions["window"]],
             }
-            for record in observed["slices"]
-        ]
+            slices.append(
+                {**observation, "evidence_id": _fingerprint([labels, observation])}
+            )
         if operation == Operation.MODEL_BASELINE:
+            totals = [record for record in slices if len(record["dimensions"]) == 1]
             return {
                 "observations": [
                     record
-                    for record in slices
+                    for record in totals
                     if record["value"] is not None
                     and record["dimensions"]["window"] == "baseline"
                 ],
+                "window_totals": totals,
+                "decomposition": observed["decomposition"],
                 "statistics": observed["statistics"],
                 "gaps": observed["gaps"],
                 "provenance": provenance,
@@ -134,8 +198,18 @@ class DatasetPlatformAdapter:
         return {
             "slices": slices,
             "analysis": {
-                "provenance": provenance,
-                "decomposition": observed["decomposition"],
+                "provenance": {
+                    **provenance,
+                    "group_coverage": {
+                        **observed["group_coverage"],
+                        "returned": len(top_groups)
+                        if stage is not None
+                        else observed["group_coverage"]["returned"],
+                    },
+                },
+                "decomposition": observed["decomposition"]
+                if stage in (None, AdStage.TRAFFIC_STRATEGY)
+                else [],
                 "statistics": observed["statistics"],
             },
             "gaps": observed["gaps"],

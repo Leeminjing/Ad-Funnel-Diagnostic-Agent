@@ -3,6 +3,7 @@ import random
 from collections import Counter
 from datetime import UTC, datetime, timedelta, timezone
 from functools import lru_cache
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -182,7 +183,7 @@ class BenchmarkCase:
                     continue
                 observed = selected.query(current, baseline, **options)
             totals = cls._totals(observed)
-            if case.kind == "insufficient" and totals:
+            if "evidence_missing" in case.interventions and totals:
                 raise ValueError("Evidence withholding did not hide the fixed metrics")
             if any(
                 name not in totals
@@ -193,6 +194,40 @@ class BenchmarkCase:
                 for name in (f"current.{_EXPECTED[rule.code]}",)
             ):
                 continue
+            if case.id.startswith("B-") and case.kind in {"single", "multiple"}:
+                identifiable = True
+                for rule in rules:
+                    metric = _EXPECTED[rule.code]
+                    current_key, baseline_key = (
+                        f"current.{metric}",
+                        f"baseline.{metric}",
+                    )
+                    if (
+                        baseline_key not in totals
+                        or totals[current_key] >= totals[baseline_key]
+                    ):
+                        identifiable = False
+                        break
+                    remaining = tuple(other for other in rules if other != rule)
+                    if remaining:
+                        try:
+                            without = FaultInjector().inject(
+                                snapshot, current, baseline, scope, remaining, snapshots
+                            )
+                            unaffected = cls._totals(
+                                without.query(current, baseline, **options)
+                            )
+                        except ValueError:
+                            identifiable = False
+                            break
+                        if (
+                            unaffected.get(current_key, totals[current_key])
+                            <= totals[current_key]
+                        ):
+                            identifiable = False
+                            break
+                if not identifiable:
+                    continue
             independent = cls._independent(selected, current, baseline, scope, totals)
             objective = (
                 "Compare CTR, CVR and acquisition cost for advertiser 3358 across the released windows. "
@@ -268,7 +303,9 @@ class BenchmarkCase:
                     for rule in rules
                 ),
                 missing=("metric_unavailable", "link_traces_unavailable")
-                if case.kind == "insufficient"
+                if "evidence_missing" in case.interventions
+                else ("policy_decision",)
+                if "indistinguishable_policy" in case.interventions
                 else (),
             )
             reserved.append((case.dataset, scope, (current, baseline)))
@@ -350,10 +387,11 @@ class BenchmarkCase:
         if case.dataset == "ipinyou":
             bidding = "bidding" in case.interventions or case.id == "IPY-003"
             short, hours = _auction_coverage(snapshot)
-            width = timedelta(minutes=5) if bidding else timedelta(hours=1)
-            counts = short if bidding else hours
+            use_short_windows = bidding or case.id.startswith("B-")
+            width = timedelta(minutes=5) if use_short_windows else timedelta(hours=1)
+            counts = short if use_short_windows else hours
             valid = counts["impression"] >= 2
-            if bidding:
+            if bidding or case.id.startswith("B-"):
                 valid &= counts["incomplete"] == 0
             previous = set(counts.index[valid])
             for code, column in (("click_loss", "click"), ("conversion_delay", "conversion")):
@@ -441,18 +479,34 @@ def _prepare(workspace: Path, spec: ScenarioSet) -> Path:
             visible.mkdir()
             private.mkdir()
             reserved = []
+            if spec.version != "industrial-v2":
+                for existing in sorted(prepared.glob("*/inputs/*.json")):
+                    previous = CaseInput.model_validate_json(existing.read_bytes())
+                    reserved.append(
+                        (
+                            previous.dataset,
+                            previous.scope,
+                            (previous.current, previous.baseline),
+                        )
+                    )
             for scenario in spec.cases:
                 case, answer = BenchmarkCase.build(
                     scenario, sources[scenario.dataset], snapshots, reserved
                 )
                 _json(visible / f"{case.case_id}.json", case.model_dump(mode="json"))
                 _json(private / f"{case.case_id}.json", answer.model_dump(mode="json"))
+            inputs = sha256()
+            for case in spec.cases:
+                inputs.update(
+                    sha256((visible / f"{case.id}.json").read_bytes()).digest()
+                )
             _json(
                 stage / "manifest.json",
                 {
                     "version": version,
                     "scenario_version": spec.version,
                     "case_ids": [case.id for case in spec.cases],
+                    "inputs_sha256": inputs.hexdigest(),
                     "source_snapshots": {
                         name: item.version for name, item in sources.items()
                     },

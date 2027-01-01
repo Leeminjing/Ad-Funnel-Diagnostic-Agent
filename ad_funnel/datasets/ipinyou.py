@@ -317,17 +317,25 @@ def _metric(counts, metric, coverage):
         return spend, None
     if metric == "win_rate" and (counts["without_bid"] or counts["testing"]):
         return None, "incomplete_bid_log"
-    numerator, denominator = {
-        "win_rate": (counts["impressions"], counts["bids"]),
-        "ctr": (counts["clicks"], counts["impressions"]),
-        "cvr": (counts["conversions"], counts["clicks"]),
-        "cpm": (counts["price"], counts["impressions"]),
-        "cpc": (spend, counts["clicks"]),
-        "cpa": (spend, counts["conversions"]),
-    }[metric]
+    numerator, denominator, _ = _ratio_inputs(counts, metric)
     if not denominator:
         return None, "zero_denominator"
     return numerator / denominator, None
+
+
+def _ratio_inputs(counts, metric):
+    return {
+        "win_rate": (counts["impressions"], counts["bids"], "bid"),
+        "ctr": (counts["clicks"], counts["impressions"], "impression"),
+        "cvr": (counts["conversions"], counts["clicks"], "clicked_impression"),
+        "cpm": (counts["price"], counts["impressions"], "impression"),
+        "cpc": (counts["price"] / 1000, counts["clicks"], "clicked_impression"),
+        "cpa": (counts["price"] / 1000, counts["conversions"], "conversion"),
+        "impressions": (counts["impressions"], None, "impression"),
+        "clicks": (counts["clicks"], None, "clicked_impression"),
+        "conversions": (counts["conversions"], None, "conversion"),
+        "spend": (counts["price"] / 1000, None, "currency"),
+    }.get(metric, (0, None, "auction_log_row"))
 
 
 def _decompose(before, after):
@@ -412,16 +420,34 @@ def observe(
     groups = sorted((set(before) | set(after)) - {None})
     slices = []
     gaps = set(GAPS)
-    # Keep the full decomposition, but bound the number of groups passed to a model.
-    if len(groups) > 24:
-        groups.sort(
-            key=lambda group: (
-                -(
-                    before.get(group, Counter())["impressions"]
-                    + after.get(group, Counter())["impressions"]
-                )
-            )
+    decomposition = (
+        _decompose(before, after)
+        if dimension
+        and "ctr" in metrics
+        and "ctr" not in coverage.get("masked", ())
+        and all(
+            _metric(values[None], "ctr", event_types)[0] is not None
+            for values in (before, after)
         )
+        else []
+    )
+    contribution = {
+        item["group"]: sum(
+            abs(item[k]) for k in ("structure", "within", "entered_or_left")
+        )
+        for item in decomposition
+    }
+    groups.sort(
+        key=lambda group: (
+            -contribution.get(group, 0),
+            -abs(
+                after.get(group, Counter())["impressions"]
+                - before.get(group, Counter())["impressions"]
+            ),
+            group,
+        )
+    )
+    if len(groups) > 24:
         gaps.add("only_largest_24_metric_groups_returned")
     for name, values in (("baseline", before), ("current", after)):
         for group in [None, *groups[:24]]:
@@ -436,6 +462,7 @@ def observe(
                     value, gap = None, "metric_unavailable"
                 if gap:
                     gaps.add(gap)
+                numerator, denominator, unit = _ratio_inputs(counts, metric)
                 slices.append(
                     {
                         "metric": metric,
@@ -445,19 +472,15 @@ def observe(
                             **({dimension: group} if group is not None else {}),
                         },
                         "reason": gap,
+                        "numerator": numerator
+                        if value is not None or gap == "zero_denominator"
+                        else None,
+                        "denominator": denominator
+                        if value is not None or gap == "zero_denominator"
+                        else None,
+                        "unit": unit,
                     }
                 )
-    decomposition = (
-        _decompose(before, after)
-        if dimension
-        and "ctr" in metrics
-        and "ctr" not in coverage.get("masked", ())
-        and all(
-            _metric(values[None], "ctr", event_types)[0] is not None
-            for values in (before, after)
-        )
-        else []
-    )
     stats = (
         {"ctr": {"reason": "independent_sampling_not_established"}}
         if "ctr" in metrics
@@ -474,10 +497,19 @@ def observe(
                     "cvr": totals["conversions"] / clicks,
                     "cpc": totals["price"] / 1000 / clicks,
                 }
+    if "conversions" in metrics and "conversions" not in coverage.get("masked", ()):
+        stats["conversion_window"] = {
+            label: {
+                "visible_at_cutoff": totals["conversions"],
+                "maturity_verified": False,
+            }
+            for label, totals in (("current", after[None]), ("baseline", before[None]))
+        }
     return {
         "slices": slices,
         "traces": traces,
         "decomposition": decomposition,
+        "group_coverage": {"total": len(groups), "returned": min(24, len(groups))},
         "gaps": sorted(gaps),
         "statistics": stats,
         "basis": "distinct_impressions_with_binary_click_and_conversion",

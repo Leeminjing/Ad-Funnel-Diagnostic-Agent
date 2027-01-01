@@ -116,7 +116,20 @@ async def test_foreign_evidence_is_rejected_before_report_write(isolated_store):
     ))
     await isolated_store.start_analysis(task_id)
     await isolated_store.save_evidence(
-        task_id, (Evidence(stage=AdStage.BIDDING, evidence_id="current"),)
+        task_id,
+        (
+            Evidence(
+                stage=AdStage.BIDDING,
+                evidence_id="current",
+                metric_slices=(
+                    {
+                        "metric": "win_rate",
+                        "dimensions": {"window": "current"},
+                        "value": 0.4,
+                    },
+                ),
+            ),
+        ),
     )
     data = {
         "attribution": ["Bid changes"], "evidence_strength": "moderate", "recommendations": [],
@@ -128,6 +141,22 @@ async def test_foreign_evidence_is_rejected_before_report_write(isolated_store):
     with pytest.raises(ValueError, match="outside the task"):
         await isolated_store.save_report(task_id, Report.model_validate(data))
     data["diagnosis"][0]["evidence_ids"] = ["current"]
+    observed = {
+        "evidence_id": "current",
+        "metric": "win_rate",
+        "value": 0.4,
+        "dimensions": {"window": "baseline"},
+    }
+    data["diagnosis"][0]["observations"] = [observed]
+    with pytest.raises(ValueError, match="conflicts with evidence"):
+        await isolated_store.save_report(task_id, Report.model_validate(data))
+    observed["dimensions"]["window"] = "current"
+    data["observed_metrics"] = {"current.win_rate": 0.5}
+    with pytest.raises(ValueError, match="conflicts with the task observations"):
+        await isolated_store.save_report(task_id, Report.model_validate(data))
+    with pytest.raises(LookupError, match="Report is not available"):
+        await isolated_store.read_report(task_id, "owner")
+    data["observed_metrics"]["current.win_rate"] = 0.4
     report = Report.model_validate(data)
     await isolated_store.save_report(task_id, report)
     await isolated_store.archive(task_id, (AdStage.BIDDING,), None)

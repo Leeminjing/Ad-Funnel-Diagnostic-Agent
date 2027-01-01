@@ -268,10 +268,15 @@ def observe(
     groups = sorted((set(before) | set(after)) - {None})
     groups.sort(
         key=lambda group: (
-            -(
-                before.get(group, Counter())["rows"]
-                + after.get(group, Counter())["rows"]
-            )
+            -abs(
+                after.get(group, Counter())["realshow"]
+                - before.get(group, Counter())["realshow"]
+            ),
+            -abs(
+                after.get(group, Counter())["candidate_samples"]
+                - before.get(group, Counter())["candidate_samples"]
+            ),
+            group,
         )
     )
     gaps = set(GAPS)
@@ -287,6 +292,8 @@ def observe(
                     value, gap = None, "metric_unavailable"
                 if gap:
                     gaps.add(gap)
+                field = metric.removesuffix("_rate")
+                measured_feedback = field != metric and field in FEEDBACK
                 slices.append(
                     {
                         "metric": metric,
@@ -296,12 +303,25 @@ def observe(
                             **({dimension: group} if group is not None else {}),
                         },
                         "reason": gap,
+                        "numerator": (counts[field] if measured_feedback else value)
+                        if value is not None
+                        else None,
+                        "denominator": counts[f"{field}_observed"]
+                        if measured_feedback
+                        and (
+                            value is not None or gap == "no_observed_exposure_feedback"
+                        )
+                        else None,
+                        "unit": "logged_exposure"
+                        if measured_feedback or metric == "realshow"
+                        else "sampled_candidate",
                     }
                 )
     return {
         "slices": slices,
         "traces": traces,
         "decomposition": [],
+        "group_coverage": {"total": len(groups), "returned": min(24, len(groups))},
         "gaps": sorted(gaps),
         "statistics": {
             "sampling": {"reason": "sampled_stages_without_independent_units"}
