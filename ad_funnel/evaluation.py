@@ -51,11 +51,22 @@ class Review(Payload):
 
 
 class Evaluation:
-    def __init__(self, store: Store, model: DeepSeek, knowledge: KnowledgeBase, observe):
+    def __init__(
+        self,
+        store: Store,
+        model: DeepSeek,
+        knowledge: KnowledgeBase,
+        observe,
+        *,
+        diagnosis_context=None,
+        knowledge_version=None,
+    ):
         self._store = store
         self._model = model
         self._knowledge = knowledge
         self._observe = observe
+        self._diagnosis_context = diagnosis_context
+        self._knowledge_version = knowledge_version
 
     async def sample(self, limit: int, task_id: UUID | None = None) -> list[dict]:
         if limit <= 0:
@@ -96,7 +107,9 @@ class Evaluation:
         case = cases[0]
         task = Task(task_id=task_id, caller=case["caller"], request=case["request"])
         recorded = {
-            (call["operation"], json.dumps(call["input"], sort_keys=True)): call["result"]
+            (call["operation"], json.dumps(call["input"], sort_keys=True)): call[
+                "result"
+            ]
             for call in case["tools"]
             if call["outcome"] == "succeeded"
         }
@@ -107,10 +120,16 @@ class Evaluation:
         }
         missing = []
 
-        async def read_recording(task: Task, operation: Operation, arguments: dict) -> dict:
+        async def read_recording(
+            task: Task, operation: Operation, arguments: dict
+        ) -> dict:
             if operation not in empty_results:
                 raise ValueError("Case replay accepts only diagnostic reads")
-            payload = {**arguments, "task_id": str(task.task_id), "scope": list(task.request.scope)}
+            payload = {
+                **arguments,
+                "task_id": str(task.task_id),
+                "scope": list(task.request.scope),
+            }
             result = recorded.get((operation, json.dumps(payload, sort_keys=True)))
             if result is None:
                 missing.append({"operation": operation, "input": arguments})
@@ -119,12 +138,16 @@ class Evaluation:
 
         model = SimpleNamespace(ask=partial(self._model.ask, record=False))
         gateway = SimpleNamespace(invoke=read_recording)
-        orchestrator = Orchestrator(model)
-        diagnosis = ChainDiagnosis(model, gateway, self._knowledge)
+        orchestrator = Orchestrator(model, diagnosis_context=self._diagnosis_context)
+        diagnosis = ChainDiagnosis(
+            model, gateway, self._knowledge, knowledge_version=self._knowledge_version
+        )
         research = AutoResearch(model, gateway, self._knowledge)
         plan = await orchestrator.plan(task)
         chain, baseline = await asyncio.gather(
-            asyncio.gather(*(diagnosis.diagnose(task, plan, stage) for stage in plan.stages)),
+            asyncio.gather(
+                *(diagnosis.diagnose(task, plan, stage) for stage in plan.stages)
+            ),
             research.analyze_baseline(task, plan),
         )
         evidence = tuple(item for items in chain for item in items)
@@ -137,7 +160,8 @@ class Evaluation:
         case["replay"] = {
             "report": result.model_dump(mode="json"),
             "missing_recordings": sorted(
-                missing, key=lambda item: (item["operation"], item["input"].get("stage", ""))
+                missing,
+                key=lambda item: (item["operation"], item["input"].get("stage", "")),
             ),
             "matches_review": None
             if review is None

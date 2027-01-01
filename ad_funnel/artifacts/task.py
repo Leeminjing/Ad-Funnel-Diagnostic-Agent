@@ -76,6 +76,7 @@ class Evidence(Payload):
     citations: tuple[KnowledgeCitation, ...] = ()
     anomalies: tuple[Text, ...] = ()
     gaps: tuple[Text, ...] = ()
+    evidence_id: Text | None = None
 
 
 class DocumentKind(StrEnum):
@@ -121,9 +122,9 @@ class ExperimentDesign(Payload):
 class ExperimentOrder(Payload):
     target: ApprovalTarget
     design: ExperimentDesign
-    status: Literal[DocumentStatus.PENDING, DocumentStatus.RUNNING, DocumentStatus.COMPLETED] = (
-        DocumentStatus.PENDING
-    )
+    status: Literal[
+        DocumentStatus.PENDING, DocumentStatus.RUNNING, DocumentStatus.COMPLETED
+    ] = DocumentStatus.PENDING
 
     def advance(self, target: DocumentStatus) -> "ExperimentOrder":
         transitions = {
@@ -144,12 +145,25 @@ class RemediationDesign(Payload):
 class RemediationPlan(Payload):
     target: ApprovalTarget
     design: RemediationDesign
-    status: Literal[DocumentStatus.PENDING, DocumentStatus.EXECUTED] = DocumentStatus.PENDING
+    status: Literal[DocumentStatus.PENDING, DocumentStatus.EXECUTED] = (
+        DocumentStatus.PENDING
+    )
 
     def advance(self) -> "RemediationPlan":
         if self.status != DocumentStatus.PENDING:
             raise ValueError(f"Invalid remediation transition from {self.status}")
         return self.model_copy(update={"status": DocumentStatus.EXECUTED})
+
+
+class DiagnosisFinding(Payload):
+    cause_code: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*$")]
+    stage: AdStage
+    rank: int = Field(ge=1, le=3)
+    finding: Text
+    evidence_ids: tuple[Text, ...] = Field(min_length=1)
+    contribution: float | None = None
+    evidence_strength: EvidenceStrength
+    missing_data: tuple[Text, ...] = ()
 
 
 class Report(Payload):
@@ -159,3 +173,16 @@ class Report(Payload):
     missing_data: tuple[Text, ...]
     experiment: dict[str, JsonValue] | None = None
     remediation: dict[str, JsonValue] | None = None
+    diagnosis: tuple[DiagnosisFinding, ...] | None = Field(default=None, max_length=3)
+    observed_metrics: dict[Text, float] | None = None
+
+    @model_validator(mode="after")
+    def _ordered_findings(self) -> "Report":
+        items = self.diagnosis or ()
+        if tuple(item.rank for item in items) != tuple(range(1, len(items) + 1)):
+            raise ValueError("Diagnosis ranks must be contiguous and ordered")
+        if len({item.cause_code for item in items}) != len(items):
+            raise ValueError("Diagnosis causes must be distinct")
+        if self.evidence_strength == "insufficient" and items:
+            raise ValueError("Insufficient evidence cannot support a candidate cause")
+        return self

@@ -63,14 +63,16 @@ async def submit_task(
     await state.gateway.identity.authorize(caller, f"submit:{source}", body.scope)
     task_id = idempotency_key or uuid4()
     task = Task(
-        task_id=task_id, caller=caller, request=TaskRequest(source=source, **body.model_dump())
+        task_id=task_id,
+        caller=caller,
+        request=TaskRequest(source=source, **body.model_dump()),
     )
     try:
         await state.temporal.start_workflow(
             DiagnosisWorkflow.run,
             task,
             id=str(task_id),
-            task_queue=TASK_QUEUE,
+            task_queue=getattr(state, "task_queue", TASK_QUEUE),
             id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
         )
     except WorkflowAlreadyStartedError as error:

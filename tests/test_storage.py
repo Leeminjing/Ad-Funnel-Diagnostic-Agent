@@ -96,8 +96,41 @@ async def test_archive_requires_a_report_and_preserves_original_on_retry(isolate
         await isolated_store.archive(task_id, (), None)
     await isolated_store.archive(task_id, (AdStage.BIDDING,), None)
     await isolated_store.archive(task_id, (AdStage.BIDDING,), None)
+    async with await isolated_store.connect() as conn:
+        await conn.execute(
+            "UPDATE reports SET payload = payload - 'diagnosis' - 'observed_metrics' WHERE task_id = %s",
+            (task_id,),
+        )
+    await isolated_store.save_report(task_id, report)
     with pytest.raises(ValueError, match="different report"):
         await isolated_store.save_report(task_id, report.model_copy(update={"attribution": ()}))
+    assert await isolated_store.read_report(task_id, "owner") == report
+
+
+@pytest.mark.integration
+async def test_foreign_evidence_is_rejected_before_report_write(isolated_store):
+    task_id = uuid4()
+    await isolated_store.accept(Task(
+        task_id=task_id, caller="owner",
+        request=TaskRequest(source=Source.ALERT, objective="Check auction", scope=("campaign",)),
+    ))
+    await isolated_store.start_analysis(task_id)
+    await isolated_store.save_evidence(
+        task_id, (Evidence(stage=AdStage.BIDDING, evidence_id="current"),)
+    )
+    data = {
+        "attribution": ["Bid changes"], "evidence_strength": "moderate", "recommendations": [],
+        "missing_data": [], "diagnosis": [
+            {"rank": 1, "stage": "bidding", "cause_code": "bidding", "finding": "Bid changes",
+             "evidence_strength": "moderate", "evidence_ids": ["foreign"]},
+        ],
+    }
+    with pytest.raises(ValueError, match="outside the task"):
+        await isolated_store.save_report(task_id, Report.model_validate(data))
+    data["diagnosis"][0]["evidence_ids"] = ["current"]
+    report = Report.model_validate(data)
+    await isolated_store.save_report(task_id, report)
+    await isolated_store.archive(task_id, (AdStage.BIDDING,), None)
     assert await isolated_store.read_report(task_id, "owner") == report
 
 

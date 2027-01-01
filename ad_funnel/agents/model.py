@@ -12,6 +12,9 @@ Result = TypeVar("Result", bound=Payload)
 
 
 class DeepSeek:
+    model_id = "deepseek-flash"
+    endpoint = "https://api.deepseek.com/chat/completions"
+
     def __init__(self, http: httpx.AsyncClient, key: str, store: Store, observe):
         self._http = http
         self._headers = {"Authorization": f"Bearer {key}"}
@@ -64,12 +67,18 @@ class DeepSeek:
             if not calls:
                 try:
                     return schema.model_validate_json(message.get("content"))
-                except ValidationError:
+                except ValidationError as error:
                     if not remaining_corrections:
                         raise
                     remaining_corrections -= 1
+                    issues = error.errors(include_input=False, include_url=False, include_context=False)
+                    details = [
+                        (item["loc"], item["msg"] if item["type"] == "value_error" else item["type"])
+                        for item in issues[:5]
+                    ]
                     messages[0]["content"] = (
                         f"{system_prompt} The previous response did not match the JSON schema. "
+                        f"Validation issues: {json.dumps(details)[:600]}. "
                         "Produce a complete JSON object with all required properties and no extra "
                         "properties. Use the tool results already present."
                     )
@@ -95,7 +104,7 @@ class DeepSeek:
         self, task: Task, agent: str, messages: list, definitions: list, record: bool
     ) -> dict:
         payload = {
-            "model": "deepseek-flash",
+            "model": self.model_id,
             "response_format": {"type": "json_object"},
             "thinking": {"type": "enabled"},
             "messages": messages,
@@ -103,13 +112,18 @@ class DeepSeek:
         if definitions:
             payload["tools"] = definitions
         result = None
+        usage = None
         start = monotonic()
         try:
             response = await self._http.post(
-                "https://api.deepseek.com/chat/completions", json=payload, headers=self._headers
+                self.endpoint,
+                json=payload,
+                headers=self._headers,
             )
             response.raise_for_status()
-            choice = response.json()["choices"][0]
+            completion = response.json()
+            usage = completion.get("usage")
+            choice = completion["choices"][0]
             if choice["finish_reason"] not in {"stop", "tool_calls"}:
                 raise ValueError(f"Incomplete model output: {choice['finish_reason']}")
             result = choice["message"]
@@ -121,7 +135,15 @@ class DeepSeek:
         finally:
             if record:
                 elapsed = monotonic() - start
-                await self._store.record_model(task.task_id, agent, payload, result, elapsed)
+                recorded = result
+                if usage is not None:
+                    recorded = {**(result or {}), "_usage": usage}
+                await self._store.record_model(
+                    task.task_id, agent, payload, recorded, elapsed
+                )
                 self._observe(
-                    "model", "failed" if result is None else "succeeded", elapsed, agent=agent
+                    "model",
+                    "failed" if result is None else "succeeded",
+                    elapsed,
+                    agent=agent,
                 )

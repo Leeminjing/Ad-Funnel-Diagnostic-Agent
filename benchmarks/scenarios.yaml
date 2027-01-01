@@ -1,0 +1,102 @@
+version: industrial-v2
+cases:
+  - {id: IPY-3358-001, kind: history, dataset: ipinyou, seed: 20261232, window: paper_3358}
+  - {id: IPY-002, kind: history, dataset: ipinyou, seed: 20261233}
+  - {id: IPY-003, kind: history, dataset: ipinyou, seed: 20261234}
+  - {id: IPY-004, kind: history, dataset: ipinyou, seed: 20261235}
+  - {id: IPY-005, kind: history, dataset: ipinyou, seed: 20261236}
+  - {id: IPY-006, kind: history, dataset: ipinyou, seed: 20261237}
+  - {id: IPY-007, kind: history, dataset: ipinyou, seed: 20261238}
+  - {id: IPY-008, kind: history, dataset: ipinyou, seed: 20261239}
+  - {id: IPY-009, kind: history, dataset: ipinyou, seed: 20261240}
+  - {id: REC-010, kind: history, dataset: recflow, seed: 20261241}
+  - {id: REC-011, kind: history, dataset: recflow, seed: 20261242}
+  - {id: REC-012, kind: history, dataset: recflow, seed: 20261243}
+  - {id: REC-013, kind: history, dataset: recflow, seed: 20261244}
+  - {id: REC-014, kind: history, dataset: recflow, seed: 20261245}
+  - {id: REC-015, kind: history, dataset: recflow, seed: 20261246}
+  - {id: REC-016, kind: history, dataset: recflow, seed: 20261247}
+  - {id: REC-017, kind: history, dataset: recflow, seed: 20261248}
+  - {id: REC-018, kind: history, dataset: recflow, seed: 20261249}
+  - {id: REC-019, kind: history, dataset: recflow, seed: 20261250}
+  - {id: REC-020, kind: history, dataset: recflow, seed: 20261251}
+  - {id: REC-021, kind: single, dataset: recflow, seed: 20261252, interventions: [candidate_coverage]}
+  - {id: REC-022, kind: single, dataset: recflow, seed: 20261253, interventions: [candidate_coverage]}
+  - {id: REC-023, kind: single, dataset: recflow, seed: 20261254, interventions: [candidate_coverage]}
+  - {id: REC-024, kind: single, dataset: recflow, seed: 20261255, interventions: [candidate_coverage]}
+  - {id: REC-025, kind: single, dataset: recflow, seed: 20261256, interventions: [coarse_ranking]}
+  - {id: REC-026, kind: single, dataset: recflow, seed: 20261257, interventions: [coarse_ranking]}
+  - {id: REC-027, kind: single, dataset: recflow, seed: 20261258, interventions: [coarse_ranking]}
+  - {id: REC-028, kind: single, dataset: recflow, seed: 20261259, interventions: [coarse_ranking]}
+  - {id: REC-029, kind: single, dataset: recflow, seed: 20261260, interventions: [fine_ranking]}
+  - {id: REC-030, kind: single, dataset: recflow, seed: 20261261, interventions: [fine_ranking]}
+  - {id: REC-031, kind: single, dataset: recflow, seed: 20261262, interventions: [fine_ranking]}
+  - {id: REC-032, kind: single, dataset: recflow, seed: 20261263, interventions: [fine_ranking]}
+  - {id: REC-033, kind: single, dataset: recflow, seed: 20261264, interventions: [reranking]}
+  - {id: REC-034, kind: single, dataset: recflow, seed: 20261265, interventions: [reranking]}
+  - {id: REC-035, kind: single, dataset: recflow, seed: 20261266, interventions: [reranking]}
+  - {id: REC-036, kind: single, dataset: recflow, seed: 20261267, interventions: [reranking]}
+  - {id: IPY-037, kind: single, dataset: ipinyou, seed: 20261268, interventions: [traffic_mix]}
+  - {id: IPY-038, kind: single, dataset: ipinyou, seed: 20261269, interventions: [traffic_mix]}
+  - {id: IPY-039, kind: single, dataset: ipinyou, seed: 20261270, interventions: [traffic_mix]}
+  - {id: IPY-040, kind: single, dataset: ipinyou, seed: 20261271, interventions: [traffic_mix]}
+  - {id: IPY-041, kind: single, dataset: ipinyou, seed: 20261272, interventions: [bidding]}
+  - {id: IPY-042, kind: single, dataset: ipinyou, seed: 20261273, interventions: [bidding]}
+  - {id: IPY-043, kind: single, dataset: ipinyou, seed: 20261274, interventions: [bidding]}
+  - {id: IPY-044, kind: single, dataset: ipinyou, seed: 20261275, interventions: [bidding]}
+  - {id: IPY-045, kind: single, dataset: ipinyou, seed: 20261276, interventions: [customer_policy]}
+  - {id: IPY-046, kind: single, dataset: ipinyou, seed: 20261277, interventions: [customer_policy]}
+  - {id: IPY-047, kind: single, dataset: ipinyou, seed: 20261278, interventions: [customer_policy]}
+  - {id: IPY-048, kind: single, dataset: ipinyou, seed: 20261279, interventions: [customer_policy]}
+  - {id: IPY-049, kind: single, dataset: ipinyou, seed: 20261280, interventions: [automation]}
+  - {id: IPY-050, kind: single, dataset: ipinyou, seed: 20261281, interventions: [automation]}
+  - {id: IPY-051, kind: single, dataset: ipinyou, seed: 20261282, interventions: [automation]}
+  - {id: IPY-052, kind: single, dataset: ipinyou, seed: 20261283, interventions: [automation]}
+  - {id: IPY-053, kind: single, dataset: ipinyou, seed: 20261284, interventions: [click_loss]}
+  - {id: IPY-054, kind: single, dataset: ipinyou, seed: 20261285, interventions: [click_loss]}
+  - {id: IPY-055, kind: single, dataset: ipinyou, seed: 20261286, interventions: [click_loss]}
+  - {id: IPY-056, kind: single, dataset: ipinyou, seed: 20261287, interventions: [click_loss]}
+  - {id: IPY-057, kind: single, dataset: ipinyou, seed: 20261288, interventions: [conversion_delay]}
+  - {id: IPY-058, kind: single, dataset: ipinyou, seed: 20261289, interventions: [conversion_delay]}
+  - {id: IPY-059, kind: single, dataset: ipinyou, seed: 20261290, interventions: [conversion_delay]}
+  - {id: IPY-060, kind: single, dataset: ipinyou, seed: 20261291, interventions: [conversion_delay]}
+  - {id: IPY-061, kind: multiple, dataset: ipinyou, seed: 20261292, interventions: [bidding, click_loss]}
+  - {id: IPY-062, kind: multiple, dataset: ipinyou, seed: 20261293, interventions: [bidding, click_loss]}
+  - {id: IPY-063, kind: multiple, dataset: ipinyou, seed: 20261294, interventions: [bidding, click_loss]}
+  - {id: IPY-064, kind: multiple, dataset: ipinyou, seed: 20261295, interventions: [bidding, click_loss]}
+  - {id: IPY-065, kind: multiple, dataset: ipinyou, seed: 20261296, interventions: [bidding, click_loss]}
+  - {id: IPY-066, kind: multiple, dataset: ipinyou, seed: 20261297, interventions: [traffic_mix, conversion_delay]}
+  - {id: IPY-067, kind: multiple, dataset: ipinyou, seed: 20261298, interventions: [traffic_mix, conversion_delay]}
+  - {id: IPY-068, kind: multiple, dataset: ipinyou, seed: 20261299, interventions: [traffic_mix, conversion_delay]}
+  - {id: IPY-069, kind: multiple, dataset: ipinyou, seed: 20261300, interventions: [traffic_mix, conversion_delay]}
+  - {id: IPY-070, kind: multiple, dataset: ipinyou, seed: 20261301, interventions: [traffic_mix, conversion_delay]}
+  - {id: REC-071, kind: multiple, dataset: recflow, seed: 20261302, interventions: [coarse_ranking, reranking]}
+  - {id: REC-072, kind: multiple, dataset: recflow, seed: 20261303, interventions: [coarse_ranking, reranking]}
+  - {id: REC-073, kind: multiple, dataset: recflow, seed: 20261304, interventions: [coarse_ranking, reranking]}
+  - {id: REC-074, kind: multiple, dataset: recflow, seed: 20261305, interventions: [coarse_ranking, reranking]}
+  - {id: REC-075, kind: multiple, dataset: recflow, seed: 20261306, interventions: [coarse_ranking, reranking]}
+  - {id: IPY-076, kind: normal, dataset: ipinyou, seed: 20261307}
+  - {id: IPY-077, kind: normal, dataset: ipinyou, seed: 20261308}
+  - {id: IPY-078, kind: normal, dataset: ipinyou, seed: 20261309}
+  - {id: IPY-079, kind: normal, dataset: ipinyou, seed: 20261310}
+  - {id: IPY-080, kind: normal, dataset: ipinyou, seed: 20261311}
+  - {id: IPY-081, kind: normal, dataset: ipinyou, seed: 20261312}
+  - {id: IPY-082, kind: normal, dataset: ipinyou, seed: 20261313}
+  - {id: IPY-083, kind: normal, dataset: ipinyou, seed: 20261314}
+  - {id: REC-084, kind: normal, dataset: recflow, seed: 20261315}
+  - {id: REC-085, kind: normal, dataset: recflow, seed: 20261316}
+  - {id: REC-086, kind: normal, dataset: recflow, seed: 20261317}
+  - {id: REC-087, kind: normal, dataset: recflow, seed: 20261318}
+  - {id: REC-088, kind: normal, dataset: recflow, seed: 20261319}
+  - {id: REC-089, kind: normal, dataset: recflow, seed: 20261320}
+  - {id: REC-090, kind: normal, dataset: recflow, seed: 20261321}
+  - {id: IPY-091, kind: insufficient, dataset: ipinyou, seed: 20261322, interventions: [evidence_missing]}
+  - {id: IPY-092, kind: insufficient, dataset: ipinyou, seed: 20261323, interventions: [evidence_missing]}
+  - {id: IPY-093, kind: insufficient, dataset: ipinyou, seed: 20261324, interventions: [evidence_missing]}
+  - {id: IPY-094, kind: insufficient, dataset: ipinyou, seed: 20261325, interventions: [evidence_missing]}
+  - {id: IPY-095, kind: insufficient, dataset: ipinyou, seed: 20261326, interventions: [evidence_missing]}
+  - {id: REC-096, kind: insufficient, dataset: recflow, seed: 20261327, interventions: [evidence_missing]}
+  - {id: REC-097, kind: insufficient, dataset: recflow, seed: 20261328, interventions: [evidence_missing]}
+  - {id: REC-098, kind: insufficient, dataset: recflow, seed: 20261329, interventions: [evidence_missing]}
+  - {id: REC-099, kind: insufficient, dataset: recflow, seed: 20261330, interventions: [evidence_missing]}
+  - {id: REC-100, kind: insufficient, dataset: recflow, seed: 20261331, interventions: [evidence_missing]}

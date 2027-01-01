@@ -1,0 +1,8 @@
+{"query":"Why can exposure-only auction data not establish win rate?","documents":["benchmark-v1-rtb"]}
+{"query":"How can lower CPC coincide with higher CPA?","documents":["benchmark-v1-cost","benchmark-v1-delay"]}
+{"query":"Can observed coarse-stage negative counts measure online pass rates?","documents":["benchmark-v1-reco","benchmark-v1-selection"]}
+{"query":"How should an aggregate CTR change be decomposed across regions?","documents":["benchmark-v1-mix"]}
+{"query":"How can exposure selection affect observed user feedback?","documents":["benchmark-v1-selection","benchmark-v1-reco"]}
+{"query":"How should immature conversion cohorts be compared?","documents":["benchmark-v1-delay"]}
+{"query":"What assumptions are needed for testing an observed rate change?","documents":["benchmark-v1-experiment"]}
+{"query":"What data is needed to evaluate calibration?","documents":["benchmark-v1-calibration"]}
