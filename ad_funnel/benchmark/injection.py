@@ -63,7 +63,7 @@ class FaultInjector:
             eligible = self._dominant(frame, "region")
         elif code == "bidding":
             eligible = frame["bid"] & frame["impression"] & (frame["paying_price"] > 0)
-        elif code in {"customer_policy", "automation"}:
+        elif code in {"customer_policy", "automation", "indistinguishable_policy"}:
             eligible = frame["impression"]
         elif code == "click_loss":
             eligible = frame["impression"] & frame["click"]
@@ -97,7 +97,12 @@ class FaultInjector:
             if code == "fine_ranking":
                 result.loc[picked, "rerank_neg"] = False
             result.loc[picked, list(FEEDBACK)] = pd.NA
-        elif code in {"bidding", "customer_policy", "automation"}:
+        elif code in {
+            "bidding",
+            "customer_policy",
+            "automation",
+            "indistinguishable_policy",
+        }:
             result.loc[picked, ["impression", "click", "conversion"]] = False
             result.loc[picked, "conversion_visible_at"] = pd.NaT
             if code == "bidding":
@@ -106,7 +111,8 @@ class FaultInjector:
                 ).clip(lower=0)
             else:
                 result.loc[picked, "bid"] = False
-                result.loc[picked, "policy_signal"] = True
+                if code != "indistinguishable_policy":
+                    result.loc[picked, "policy_signal"] = True
             result.loc[picked, "paying_price"] = 0
         elif code == "click_loss":
             result.loc[picked, "click"] = False

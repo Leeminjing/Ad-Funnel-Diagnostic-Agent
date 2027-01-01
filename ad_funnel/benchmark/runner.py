@@ -8,20 +8,23 @@ from datetime import UTC, datetime
 from hashlib import file_digest, sha256
 from pathlib import Path
 from time import monotonic
-from uuid import NAMESPACE_URL, uuid4, uuid5
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 import httpx
 
+from ..agents.model import TaskTokenBudget
 from ..agents.orchestrator import DIAGNOSIS_INSTRUCTIONS
 from ..artifacts.task import Report, Source, Task, TaskRequest
 from ..composition import _offline_application
 from ..datasets import DatasetSnapshot
 from ..gateway import Operation
 from .cases import BenchmarkCase, CaseInput
-from .reporting import _write_json, _write_jsonl, export_results
+from .reporting import _frozen_predictions, _write_json, _write_jsonl, export_results
 
 _GROUPS = ("A", "B", "C", "D")
 _REPEATS = 3
+_SCORING_VERSION = "evidence-v1"
+_MATCHED_BUDGET = 80_000
 
 
 class BenchmarkRunner:
@@ -53,28 +56,52 @@ class BenchmarkRunner:
                 raise ValueError(
                     "Restore the recorded code state to resume the unfinished run"
                 )
+            if resume and (
+                resume.get("inputs_sha256") != spec.get("inputs_sha256")
+                or resume.get("scoring_version") != _SCORING_VERSION
+            ):
+                raise ValueError(
+                    "Restore the recorded inputs and scoring version to resume"
+                )
             app = self._app(
                 cases, knowledge_version=resume["knowledge_version"] if resume else None
             )
             run_id = resume["run_id"] if resume else _run_id()
             directory = self._results / run_id
             directory.mkdir(exist_ok=True)
+            groups = (
+                (*_GROUPS, "C-budget", "D-budget")
+                if any(key.startswith("B-") for key in cases)
+                else _GROUPS
+            )
             entries = [
                 {"case_id": case.case_id, "group": group, "repeat": repeat}
                 for case in cases.values()
                 for repeat in range(1, _REPEATS + 1)
-                for group in _GROUPS
+                for group in groups
             ]
             async with app.router.lifespan_context(app):
+                inference = {
+                    "endpoint": getattr(app.state.model, "endpoint", None),
+                    "timeout_seconds": 240,
+                    "concurrency": 12,
+                    "thinking": True,
+                }
                 manifest = resume or {
                     "run_id": run_id,
                     "model": app.state.model.model_id,
-                    "groups": list(_GROUPS),
+                    "groups": list(groups),
+                    "matched_token_ceiling": _MATCHED_BUDGET
+                    if groups != _GROUPS
+                    else None,
                     "repeats": _REPEATS,
                     "git_commit": git_commit,
                     "working_tree_sha256": dirty,
                     "prepared_version": spec["version"],
                     "scenario_version": spec["scenario_version"],
+                    "inputs_sha256": spec.get("inputs_sha256"),
+                    "scoring_version": _SCORING_VERSION,
+                    "inference": inference,
                     "source_snapshots": spec["source_snapshots"],
                     "case_snapshots": {
                         case.case_id: case.snapshot for case in cases.values()
@@ -84,7 +111,16 @@ class BenchmarkRunner:
                     "executions": entries,
                 }
                 if manifest["model"] != app.state.model.model_id:
-                    raise ValueError("Restore the recorded model to resume the unfinished run")
+                    raise ValueError(
+                        "Restore the recorded model to resume the unfinished run"
+                    )
+                if (
+                    manifest["inference"] != inference
+                    or manifest["knowledge_version"] != app.state.knowledge_version
+                ):
+                    raise ValueError(
+                        "Restore the recorded inference settings and knowledge version to resume"
+                    )
                 if manifest["executions"] != entries:
                     raise ValueError(
                         "Frozen experiment schedule differs from the prepared case set"
@@ -162,7 +198,7 @@ class BenchmarkRunner:
             raise RuntimeError(f"Diagnosis failed ({result['error']}); see {path}")
         return path
 
-    def _score(self):
+    def _score(self, baseline_workspace: Path | None = None):
         candidates = [
             path
             for path in sorted(self._results.glob("*/manifest.json"))
@@ -173,9 +209,49 @@ class BenchmarkRunner:
         chosen = candidates[-1]
         run = _load(chosen)
         prepared, _, cases = self._cases(run["prepared_version"])
+        answers = [prepared / "answers" / f"{name}.json" for name in cases]
         with _run_lock(self._results / ".writer.lock"):
+            if baseline_workspace is None:
+                export_results(chosen.parent, answers)
+                return chosen.parent
+            if baseline_workspace == self._workspace:
+                raise ValueError("The baseline must use a separate workspace")
+            baselines = [
+                path
+                for path in sorted(
+                    (baseline_workspace / "results").glob("*/manifest.json")
+                )
+                if _load(path).get("predictions_sha256")
+            ]
+            if not baselines:
+                raise ValueError("No frozen baseline run is available")
+            baseline_directory = baselines[-1].parent
+            baseline, records = _frozen_predictions(baseline_directory)
+            reference_case_dir, _, _ = BenchmarkRunner(baseline_workspace)._cases(
+                baseline["prepared_version"]
+            )
+            if any(
+                answer.read_bytes()
+                != (reference_case_dir / "answers" / answer.name).read_bytes()
+                for answer in answers
+            ):
+                raise ValueError("The baseline and optimized answer keys differ")
+            audit = {}
+            if (
+                baseline_workspace / "config.yaml"
+            ).is_file() and "scoring_version" not in baseline:
+                store = _offline_application(
+                    baseline_workspace, diagnosis_context=({}, {})
+                ).state.store
+                audit = asyncio.run(
+                    self._historical_observations(store, records),
+                    loop_factory=asyncio.SelectorEventLoop,
+                )
             export_results(
-                chosen.parent, [prepared / "answers" / f"{name}.json" for name in cases]
+                chosen.parent,
+                answers,
+                baseline_directory=baseline_directory,
+                baseline_audit=audit,
             )
         return chosen.parent
 
@@ -189,15 +265,20 @@ class BenchmarkRunner:
         if manifest["version"] != version:
             raise ValueError("Prepared case set did not match its version")
         cases = {}
+        checksum = sha256()
         for case_id in manifest["case_ids"]:
             if Path(case_id).name != case_id:
                 raise ValueError("Invalid prepared case ID")
-            case = CaseInput.model_validate_json(
-                (path / "inputs" / f"{case_id}.json").read_bytes()
-            )
+            content = (path / "inputs" / f"{case_id}.json").read_bytes()
+            checksum.update(sha256(content).digest())
+            case = CaseInput.model_validate_json(content)
             if case.case_id != case_id or case_id in cases:
                 raise ValueError("Invalid or duplicate case identity")
             cases[case.case_id] = case
+        actual = checksum.hexdigest()
+        if manifest.get("inputs_sha256", actual) != actual:
+            raise ValueError("Prepared case inputs do not match their frozen checksum")
+        manifest["inputs_sha256"] = actual
         return path, manifest, cases
 
     def _app(self, cases, *, knowledge_version=None):
@@ -250,11 +331,24 @@ class BenchmarkRunner:
             item["evidence_id"]: {
                 "metric": key.split(".", 1)[1],
                 "window": key.split(".", 1)[0],
+                "dimensions": {"window": key.split(".", 1)[0]},
+                "window_bounds": case.initial_summary["windows"][key.split(".", 1)[0]],
+                "value": item["value"],
+                "task_id": str(task_id),
             }
             for key, item in case.initial_summary["totals"].items()
         }
         try:
-            if group == "D":
+            if group.endswith("-budget"):
+                previous, _, _ = await self._telemetry(state.store, task_id)
+                if previous.get("missing_usage"):
+                    raise ValueError(
+                        "Cannot resume budgeted inference with missing earlier token usage"
+                    )
+                state.model.task_token_budgets[task_id] = TaskTokenBudget(
+                    _MATCHED_BUDGET, previous.get("total_tokens", 0)
+                )
+            if group in {"D", "D-budget"}:
                 response = await client.post(
                     f"/tasks/{Source.QUESTION}",
                     headers={"Idempotency-Key": str(task_id)},
@@ -272,19 +366,35 @@ class BenchmarkRunner:
             else:
                 await state.store.accept(task)
                 await state.store.start_analysis(task_id)
-                report = await self._single(state, task, case, group)
+                async with asyncio.timeout(900):
+                    report = await self._single(
+                        state, task, case, group.removesuffix("-budget")
+                    )
             if report.experiment is not None or report.remediation is not None:
                 raise ValueError(
                     "An offline prediction included a platform write result"
                 )
         except Exception as failure:  # noqa: BLE001 - freeze each failed execution and continue
             report = None
-            error = f"{type(failure).__name__}: {str(failure)[:350]}"
+            reasons = []
+            for _ in range(5):
+                reasons.append(f"{type(failure).__name__}: {str(failure)[:240]}")
+                cause = getattr(failure, "cause", None) or failure.__cause__
+                if cause is None or not isinstance(cause, Exception):
+                    break
+                failure = cause
+            error = " / ".join(reasons)[:700]
+        finally:
+            if group.endswith("-budget"):
+                state.model.task_token_budgets.pop(task_id, None)
         elapsed = monotonic() - start
         usage, calls, recorded = await self._telemetry(state.store, task_id)
         evidence.update(recorded)
+        if group.endswith("-budget") and usage.get("total_tokens", 0) > _MATCHED_BUDGET:
+            error = "token_budget_exceeded"
+            report = None
         if report and any(
-            not set(finding.evidence_ids) <= evidence.keys()
+            not {*finding.evidence_ids, *finding.counterevidence_ids} <= evidence.keys()
             for finding in report.diagnosis or ()
         ):
             error = "invalid_evidence_reference"
@@ -312,7 +422,47 @@ class BenchmarkRunner:
         }
 
         async def metrics():
-            return await state.gateway.invoke(task, Operation.METRIC_SLICES, arguments)
+            result = await state.gateway.invoke(
+                task, Operation.METRIC_SLICES, arguments
+            )
+            totals, grouped = [], []
+            for row in result["slices"]:
+                # Window totals in the initial summary carry a different valid ID.
+                if len(row["dimensions"]) == 1:
+                    if row["reason"] or row["denominator"] is not None:
+                        totals.append(row)
+                else:
+                    grouped.append(
+                        {
+                            key: row[key]
+                            for key in ("metric", "value", "dimensions", "evidence_id")
+                        }
+                    )
+            analysis = result["analysis"]
+            contributors = sorted(
+                analysis["decomposition"],
+                key=lambda row: (
+                    -sum(
+                        abs(row[key])
+                        for key in ("structure", "within", "entered_or_left")
+                    )
+                ),
+            )
+            preview = [
+                row
+                for window in ("baseline", "current")
+                for row in [
+                    item for item in grouped if item["dimensions"]["window"] == window
+                ][:40]
+            ]
+            return {
+                "totals": totals,
+                "grouped_preview": preview,
+                "grouped_available": len(grouped),
+                "largest_contributions": contributors[:8],
+                "gaps": result["gaps"],
+                "provenance": analysis["provenance"],
+            }
 
         async def traces():
             return await state.gateway.invoke(task, Operation.LINK_TRACES, arguments)
@@ -341,7 +491,10 @@ class BenchmarkRunner:
             task,
             "benchmark_single",
             "Analyze only the scoped comparison using supplied observations. "
-            + DIAGNOSIS_INSTRUCTIONS,
+            + DIAGNOSIS_INSTRUCTIONS
+            + " Cross-check metric formulas, denominators, cutoffs and independently observed "
+            "stages. Verify each candidate against plausible alternatives and cite exact observed "
+            "metric, dimensions and value. A correct refusal identifies the missing evidence.",
             {
                 "objective": task.request.objective,
                 "initial_summary": case.initial_summary,
@@ -349,6 +502,25 @@ class BenchmarkRunner:
             Report,
             tools,
         )
+
+    @staticmethod
+    async def _historical_observations(store, records):
+        identifiers = [UUID(row["task_id"]) for row in records if row.get("task_id")]
+        observed = {}
+        async with (
+            await store.connect() as conn,
+            conn.cursor(name="benchmark_evidence") as cursor,
+        ):
+            await cursor.execute(
+                "SELECT task_id, result FROM tool_audit WHERE task_id = ANY(%s) AND outcome = 'succeeded'",
+                (identifiers,),
+            )
+            async for row in cursor:
+                task_id = str(row["task_id"])
+                observed.setdefault(task_id, {}).update(
+                    _audit_observations(row["result"], task_id)
+                )
+        return observed
 
     @staticmethod
     async def _telemetry(store, task_id):
@@ -386,19 +558,39 @@ class BenchmarkRunner:
             for row in await tool_rows.fetchall():
                 calls[row["operation"]] += 1
                 if row["outcome"] != "succeeded":
+                    calls["failed"] += 1
                     continue
-                result = row["result"] or {}
-                for record in (
-                    *result.get("slices", ()),
-                    *result.get("observations", ()),
-                    *result.get("traces", ()),
-                ):
-                    if identifier := record.get("evidence_id"):
-                        evidence[identifier] = {
-                            "metric": record.get("metric"),
-                            "window": record.get("dimensions", {}).get("window"),
-                        }
+                evidence.update(_audit_observations(row["result"], str(task_id)))
         return dict(usage), dict(calls), evidence
+
+
+def _audit_observations(result, task_id):
+    result = result or {}
+    provenance = (
+        result.get("provenance")
+        or (result.get("analysis") or {}).get("provenance")
+        or {}
+    )
+    windows = provenance.get("windows", {})
+    observations = {}
+    for record in (
+        *result.get("slices", ()),
+        *result.get("observations", ()),
+        *result.get("window_totals", ()),
+        *result.get("traces", ()),
+    ):
+        if identifier := record.get("evidence_id"):
+            dimensions = record.get("dimensions", {})
+            label = dimensions.get("window")
+            observations[identifier] = {
+                "metric": record.get("metric"),
+                "window": label,
+                "dimensions": dimensions,
+                "window_bounds": record.get("window") or windows.get(label),
+                "value": record.get("value"),
+                "task_id": task_id,
+            }
+    return observations
 
 
 def _run_id():

@@ -1,7 +1,6 @@
-import json
+from math import isclose
 from typing import Literal
 
-import pandas as pd
 from pydantic import Field, JsonValue
 from scipy.stats import ttest_ind_from_stats
 
@@ -20,9 +19,13 @@ from .orchestrator import AnalysisPlan, Assessment
 
 
 class _Baseline(Payload):
-    observations: tuple[dict[str, JsonValue], ...]
     findings: tuple[Text, ...]
     gaps: tuple[Text, ...]
+    observations: tuple[dict[str, JsonValue], ...] = ()
+    supported: tuple[Text, ...] = ()
+    excluded: tuple[Text, ...] = ()
+    hypotheses: tuple[Text, ...] = ()
+    evidence_ids: tuple[Text, ...] = ()
 
 
 class _Samples(Payload):
@@ -71,27 +74,85 @@ class AutoResearch:
             {"plan": plan.model_dump(mode="json")},
         )
         observations = response["observations"]
-        frame = pd.DataFrame(observations)
-        statistics = {}
-        numeric = frame.select_dtypes(include="number")
-        if not numeric.empty:
-            statistics = json.loads(numeric.describe().to_json())
+        totals = response.get("window_totals", observations)
+        statistics = response.get("statistics", {})
+        if "provenance" in response and not any(row.get("value") is not None for row in totals):
+            return {"observations": [], "findings": [], "gaps": response.get("gaps", []),
+                    "statistics": statistics, "provenance": response["provenance"]}
+        checks = []
+        for row in totals:
+            value = row.get("value")
+            numerator, denominator = row.get("numerator"), row.get("denominator")
+            if numerator is not None and denominator and value is not None:
+                if not isclose(
+                    value, numerator / denominator, rel_tol=1e-9, abs_tol=1e-12
+                ):
+                    raise ValueError(
+                        f"Baseline metric conflicts with its numerator and denominator: {row['metric']}"
+                    )
+                checks.append(row["evidence_id"])
+        indexed = {
+            (row.get("dimensions", {}).get("window"), row.get("metric")): row
+            for row in totals
+        }
+        for window in ("current", "baseline"):
+            cpa, cpc, cvr = (
+                indexed.get((window, key), {}).get("value")
+                for key in ("cpa", "cpc", "cvr")
+            )
+            if (
+                cpa is not None
+                and cpc is not None
+                and cvr
+                and not isclose(cpa * cvr, cpc, rel_tol=1e-9, abs_tol=1e-12)
+            ):
+                raise ValueError(
+                    f"Baseline CPA, CPC and CVR fail reconciliation in {window}"
+                )
+        decomposition = response.get("decomposition", [])
+        contributions = (
+            {
+                component: sum(row[component] for row in decomposition)
+                for component in ("structure", "within", "entered_or_left")
+            }
+            if decomposition
+            else {}
+        )
+        windows = response.get("provenance", {}).get("windows", {})
         result = await self._model.ask(
             task,
             "auto_research",
-            "Analyze the model baseline against the requested comparison.",
+            "Analyze the model baseline against the requested comparison. Distinguish counts, "
+            "rates, cost and model-quality metrics. Evaluate units, time and feedback cutoffs, "
+            "sample comparability and selection bias. Cite only measured, nonnull values for your supported or "
+            "excluded explanations. Do not infer significance from observational aggregates, "
+            "or a change in conversion propensity without comparable mature feedback.",
             {
-                "plan": plan.model_dump(mode="json"),
-                "data": response,
+                "comparison": plan.comparison,
+                "windows": windows,
+                "observations": [row if row.get("value") is not None else {
+                    key: value for key, value in row.items() if key != "evidence_id"
+                } for row in totals],
                 "statistics": statistics,
+                "gaps": response.get("gaps", []),
+                "ctr_contributions": contributions,
+                "reconciled_evidence_ids": checks,
             },
             _Baseline,
         )
-        findings = result.model_dump(mode="json")
+        available = {
+            row["evidence_id"]
+            for row in totals
+            if row.get("evidence_id") and row.get("value") is not None
+        }
+        if not set(result.evidence_ids) <= available:
+            raise ValueError("Baseline references an unavailable observation")
+        findings = result.model_dump(mode="json", exclude={"observations"})
         if "provenance" in response:
             findings["gaps"] = list(dict.fromkeys((*response["gaps"], *result.gaps)))
-            findings["statistics"] = response["statistics"]
+            findings["statistics"] = statistics
             findings["provenance"] = response["provenance"]
+        findings["ctr_contributions"] = contributions
         return {**findings, "observations": observations}
 
     async def design(

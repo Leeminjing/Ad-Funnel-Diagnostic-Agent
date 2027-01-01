@@ -201,13 +201,13 @@ class Store:
         async with await self.connect() as conn:
             task = await self._task(conn, task_id, lock=True)
             if task.status == Status.ANALYZING:
-                if report.diagnosis:
+                if report.diagnosis or report.observed_metrics:
                     evidence = await (
                         await conn.execute(
                             "SELECT payload FROM evidence WHERE task_id = %s", (task_id,)
                         )
                     ).fetchall()
-                    self._check_diagnosis_evidence(value, evidence)
+                    self._check_diagnosis_evidence(value, evidence, task.request.scope)
                 await conn.execute(
                     """INSERT INTO reports (task_id, payload) VALUES (%s, %s)
                     ON CONFLICT (task_id) DO NOTHING""",
@@ -218,11 +218,47 @@ class Store:
                 raise ValueError("A different report is already bound to this task")
 
     @staticmethod
-    def _check_diagnosis_evidence(report, evidence):
-        if report.get("diagnosis"):
-            available = {row["payload"].get("evidence_id") for row in evidence}
-            if any(not set(finding["evidence_ids"]) <= available for finding in report["diagnosis"]):
+    def _check_diagnosis_evidence(report, evidence, scope):
+        available = {}
+        totals = {}
+        for row in evidence:
+            payload = row["payload"]
+            identifier = payload.get("evidence_id")
+            records = (*payload.get("metric_slices", ()), *payload.get("traces", ()))
+            if identifier and available.setdefault(identifier, records) != records:
+                raise ValueError(f"Conflicting records share evidence ID {identifier}")
+            for observed in payload.get("metric_slices", ()):
+                dimensions = observed.get("dimensions", {})
+                if set(dimensions) == {"window"} and observed.get("value") is not None:
+                    totals.setdefault(
+                        f"{dimensions['window']}.{observed['metric']}", set()
+                    ).add(observed["value"])
+        for key, value in (report.get("observed_metrics") or {}).items():
+            if totals.get(key) != {value}:
+                raise ValueError(
+                    f"Reported metric {key} conflicts with the task observations"
+                )
+        for finding in report.get("diagnosis") or ():
+            if not set(finding.get("scope", ())) <= set(scope):
+                raise ValueError("Diagnosis claims a scope outside the task")
+            identifiers = (
+                *finding["evidence_ids"],
+                *finding.get("counterevidence_ids", ()),
+            )
+            if not set(identifiers) <= available.keys():
                 raise ValueError("Diagnosis references evidence outside the task")
+            for observed in finding.get("observations", ()):
+                records = available[observed["evidence_id"]]
+                if not any(
+                    all(
+                        record.get(key) == observed[key]
+                        for key in ("metric", "dimensions", "value")
+                    )
+                    for record in records
+                ):
+                    raise ValueError(
+                        f"Reported observation conflicts with evidence {observed['evidence_id']}"
+                    )
 
     async def _report(self, conn, task_id: UUID):
         return await (
@@ -252,7 +288,7 @@ class Store:
             ).fetchall()
             if Counter(row["stage"] for row in rows) != Counter(stages):
                 raise ValueError("Cannot archive with incomplete evidence associations")
-            self._check_diagnosis_evidence(report["payload"], rows)
+            self._check_diagnosis_evidence(report["payload"], rows, task.request.scope)
             documents = await (
                 await conn.execute(
                     "SELECT document_id, version FROM task_documents WHERE task_id = %s",

@@ -31,6 +31,25 @@ uv run python -m ad_funnel.benchmark score --workspace C:/ad-funnel-data
 
 `results/<run_id>/` 保存运行清单、冻结预测及其校验值、逐案评分、失败记录、汇总 JSON、比较 CSV 和 Markdown。成功完成的五个代表性 D 组历史案例另存 Markdown。单次 `diagnose` 的输入和结果在 `diagnoses/`。故障用例为受控回放，其派生观测用于检验诊断，不进入生产任务结论。
 
+## 独立盲测与双版本对照
+
+在同一个仓库外数据根目录依次准备历史、开发和正式盲测数据。`prepare --scenarios` 接受含 `version`、`cases` 的 YAML。盲测 ID 使用随机的 `B-` 加 16 位小写十六进制，案例定义含 `dataset`、`kind`、`seed` 和适用的 `interventions`。不同数据集保留各自固定窗口宽度。已准备案例的原始观测范围用于窗口排除。面对同源、同范围和同日的观测，比较时以该组为重采样单位。
+
+每个盲测干预都须改变预期指标。多根因须逐项通过移除对应干预的反事实检查。`indistinguishable_policy` 表示两种策略起因产生同类可见观测，并归入证据不足类。发布正式规格前，按原始窗口、指标方向和可区分依据复核标签。正式规格和答案保存在仓库外，开发集和盲测集使用独立窗口。样本规模和费用上限根据开发集实测及配对检验功效确认。
+
+```powershell
+uv run python -m ad_funnel.benchmark prepare --workspace C:/ad-funnel-blind --scenarios C:/ad-funnel-specs/blind.yaml
+uv run python -m ad_funnel.benchmark run --workspace C:/ad-funnel-pr1
+uv run python -m ad_funnel.benchmark run --workspace C:/ad-funnel-optimized
+uv run python -m ad_funnel.benchmark score --workspace C:/ad-funnel-optimized --baseline-workspace C:/ad-funnel-pr1
+```
+
+两个 `run` 在各自的检出目录和独立数据库、Temporal 命名空间执行，使用同一份准备后的快照及输入。同期 PR #1 对照检出 `3d6a7f1722beb4b4378378719045ab3b0a95db47`。两版的进程装配使用同一百炼模型地址、240 秒读取超时、12 个并发任务及同一份知识语料和查询集。旧版可直接读取盲测的案例和快照。评分需要两个目录中的独立答案、冻结清单与预测。保留旧版的工具审计库供同期评分补齐证据。新增预测在冻结文件中保存观测与审计引用。`score` 核对案例、答案、模型、知识及重复轮次。原始冻结运行 `20270101T031125105526Z-4c6b5d69` 使用不带 `--baseline-workspace` 的 `score` 按原规则单独复算。
+
+盲测的新版同时执行 C-budget 和 D-budget。两组沿用 C、D 的工具权限与流程，共用每任务 80,000 Token 和 900 秒上限。请求前按上下文大小预留预算，并按模型返回的 usage 结算。提供方缺失 usage 时保留预留量。普通 A–D 组继续用于 PR #1 的同期配对。
+
+主要指标为有证据 Top-1。首选根因须正确，支持记录须属于同一任务，并和实际窗口、指标值、观测方向及可支持的环节一致。只有历史元数据的引用记为无法核验。`paired_comparison.json` 给出预先声明的组间差值、按案例和来源范围聚类的 95% 区间、分层结果及 Holm 校正。阈值判定以正式盲测为准。`baseline_observations.jsonl` 保存旧版评分实际采用的观测，并在对照清单记录校验值。
+
 ## 验收命令
 
 本次云端验收通过百炼的 OpenAI 兼容服务调用同一模型系列。生产装配的默认地址和模型保持不变。复现时在独立评测进程中指定授权工作空间的完整对话接口，确保密钥只发送到对应服务。以下示例沿用进程环境中的 `DEEPSEEK_API_KEY`，将占位地址替换为该工作空间的地址。

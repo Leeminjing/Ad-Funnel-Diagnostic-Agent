@@ -91,3 +91,18 @@ def test_conversion_delay_and_evidence_mask(ipinyou_snapshot, tmp_path):
             current, baseline, scope="3358", metrics=("conversions",)
         )
         assert result["slices"][1]["value"] == expected
+
+
+def test_policy_counterfactuals_are_observationally_indistinguishable(ipinyou_snapshot, tmp_path):
+    snapshot, current, baseline = ipinyou_snapshot
+    injector = FaultInjector()
+    variants = {
+        code: injector.inject(snapshot, current, baseline, "3358", (Intervention(code, 9),), tmp_path)
+        for code in ("customer_policy", "automation", "indistinguishable_policy")
+    }
+    assert variants["customer_policy"].version == variants["automation"].version
+    query = {"scope": "3358", "metrics": ("impressions", "win_rate"), "trace_limit": 12}
+    opaque = variants["indistinguishable_policy"].query(current, baseline, **query)
+    customer = variants["customer_policy"].query(current, baseline, **query)
+    assert opaque["slices"] == customer["slices"]
+    assert all("policy_adjustment_observed" not in trace for trace in opaque["traces"])

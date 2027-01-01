@@ -220,15 +220,22 @@ class DatasetSnapshot:
             coverage,
             trace_limit,
         )
+        windows = {
+            "current": current.model_dump(mode="json"),
+            "baseline": baseline.model_dump(mode="json"),
+        }
         # Case snapshots expose a content address only. The derivation and input checksums are private.
         return {
             **observations,
             "source": self.manifest["dataset"],
             "source_version": self.manifest["source_version"],
             "snapshot": self.version,
-            "windows": {
-                "current": current.model_dump(mode="json"),
-                "baseline": baseline.model_dump(mode="json"),
+            "windows": windows,
+            "trace_coverage": {
+                "window": "current",
+                "kind": "sample",
+                "returned": len(observations["traces"]),
+                "limit": trace_limit,
             },
             "dimension": dimension,
             "scope": scope,

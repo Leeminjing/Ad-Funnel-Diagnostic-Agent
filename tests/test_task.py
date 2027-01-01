@@ -1,9 +1,13 @@
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
 from pydantic import ValidationError
 
+from ad_funnel.agents.orchestrator import AnalysisPlan, Assessment, Orchestrator
 from ad_funnel.artifacts.task import (
+    AdStage,
+    Evidence,
     ExperimentDesign,
     Report,
     Source,
@@ -54,3 +58,74 @@ def test_structured_diagnosis_requires_ordered_unique_causes_and_support():
     ):
         with pytest.raises(ValidationError):
             Report.model_validate({**value, **invalid})
+
+
+@pytest.mark.parametrize(
+    "cause,metric,expected",
+    [
+        ("traffic_mix", "impressions", ("traffic_mix",)),
+        ("bidding", "win_rate", ()),
+        ("automation", "impressions", ()),
+    ],
+)
+async def test_assessment_preserves_verified_facts_and_limits_attribution(
+    cause, metric, expected
+):
+    task = Task(
+        task_id=uuid4(),
+        caller="test",
+        request=TaskRequest(
+            source=Source.QUESTION,
+            objective="Compare windows",
+            scope=("campaign",),
+        ),
+    )
+    plan = AnalysisPlan(
+        start="2027-01-01T00:00:00Z",
+        end="2027-01-02T00:00:00Z",
+        metrics=(metric,),
+        comparison="Previous day",
+        stages=(AdStage.TRAFFIC_STRATEGY,),
+    )
+    observation = {"metric": metric, "dimensions": {"window": "current"}, "value": 4.0}
+    evidence = (
+        Evidence(
+            stage=AdStage.TRAFFIC_STRATEGY,
+            evidence_id="now",
+            metric_slices=({**observation, "evidence_id": "now"},),
+            gaps=("model_version",),
+        ),
+    )
+    model = AsyncMock()
+    model.ask.return_value = Assessment.model_validate(
+        {
+            "branch": "recommendation",
+            "attribution": ["A measured change exists"],
+            "evidence_strength": "weak",
+            "recommendations": ["Review allocation"],
+            "gaps": [],
+            "diagnosis": [
+                {
+                    "cause_code": cause,
+                    "stage": "traffic_strategy",
+                    "rank": 1,
+                    "finding": "Candidate",
+                    "evidence_ids": ["now"],
+                    "evidence_strength": "weak",
+                    "observations": [{**observation, "evidence_id": "now"}],
+                }
+            ],
+        }
+    )
+    agent = Orchestrator(model, diagnosis_context={})
+    assessment = await agent.assess(task, plan, evidence, None)
+    model.ask.side_effect = AssertionError(
+        "Report generation must use the existing assessment"
+    )
+    report = await agent.report(task, assessment, evidence, None, None)
+    assert tuple(item.cause_code for item in report.diagnosis) == expected
+    assert report.evidence_strength == ("weak" if expected else "insufficient")
+    assert report.attribution == ("A measured change exists",)
+    assert report.observed_metrics == {f"current.{metric}": 4.0}
+    assert not expected or "model_version" not in report.missing_data
+    model.ask.assert_awaited_once()

@@ -227,6 +227,7 @@ def _offline_application(workspace: Path, *, diagnosis_context, knowledge_versio
     config = _Config.model_validate(
         yaml.safe_load((workspace / "config.yaml").read_text(encoding="utf-8"))
     )
+    store = Store(config.artifacts.postgres_dsn)
     dbname = conninfo_to_dict(config.artifacts.postgres_dsn).get("dbname", "")
     namespace = config.orchestration.temporal_namespace
     if not dbname.startswith("ad_funnel_benchmark_") or not namespace.startswith(
@@ -252,7 +253,6 @@ def _offline_application(workspace: Path, *, diagnosis_context, knowledge_versio
         key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
         if not key:
             raise ValueError("DEEPSEEK_API_KEY is required for model diagnosis")
-        store = Store(config.artifacts.postgres_dsn)
         await store.migrate()
         temporal = await Client.connect(
             config.orchestration.temporal_address,
@@ -326,6 +326,7 @@ def _offline_application(workspace: Path, *, diagnosis_context, knowledge_versio
 
     offline = FastAPI(lifespan=lifespan, exception_handlers=app.exception_handlers)
     offline.include_router(router)
+    offline.state.store = store
     offline.state.authorization = f"Bearer {identity.token}"
     queue_id = sha256(
         json.dumps(
