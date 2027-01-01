@@ -5,7 +5,14 @@ import pandas as pd
 from pydantic import Field, JsonValue
 from scipy.stats import ttest_ind_from_stats
 
-from ..artifacts.task import Evidence, ExperimentDesign, ExperimentOrder, Payload, Task, Text
+from ..artifacts.task import (
+    Evidence,
+    ExperimentDesign,
+    ExperimentOrder,
+    Payload,
+    Task,
+    Text,
+)
 from ..gateway import Gateway, Operation
 from ..knowledge import KnowledgeBase
 from .model import DeepSeek
@@ -73,10 +80,19 @@ class AutoResearch:
             task,
             "auto_research",
             "Analyze the model baseline against the requested comparison.",
-            {"plan": plan.model_dump(mode="json"), "data": response, "statistics": statistics},
+            {
+                "plan": plan.model_dump(mode="json"),
+                "data": response,
+                "statistics": statistics,
+            },
             _Baseline,
         )
-        return {**result.model_dump(mode="json"), "observations": observations}
+        findings = result.model_dump(mode="json")
+        if "provenance" in response:
+            findings["gaps"] = list(dict.fromkeys((*response["gaps"], *result.gaps)))
+            findings["statistics"] = response["statistics"]
+            findings["provenance"] = response["provenance"]
+        return {**findings, "observations": observations}
 
     async def design(
         self,

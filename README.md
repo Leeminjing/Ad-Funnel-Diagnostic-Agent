@@ -4,6 +4,8 @@
 
 ## 运行
 
+真实数据离线模式使用 iPinYou 和 RecFlow。固定案例 `IPY-3358-001` 对照广告主 3358 的点击率、转化率和成本。运行四组对照实验及重复评分的命令见[离线评测](./docs/benchmark.md)，数据口径及进度见[数据说明](./docs/datasets.md)和[基准验收记录](./docs/benchmark-results.md)。
+
 使用 Python 3.12 和 uv。准备 PostgreSQL、Temporal 和 OpenSearch。业务库与 Temporal 服务使用的库分别创建。应用启动时重放业务库迁移。OpenSearch 保存知识索引，首次向量化加载 Qwen3-Embedding-4B 权重。
 
 根目录 `config.yaml` 使用如下结构。按实际部署填写 PostgreSQL、Temporal 和 OpenSearch 地址。三套既有平台的地址可留空。通过部署环境注入 `DEEPSEEK_API_KEY`。

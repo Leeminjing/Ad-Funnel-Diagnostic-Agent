@@ -30,6 +30,8 @@
 
 ## 模型调用与平台接口
 
+- **离线数据与评测。** PyArrow 分批读取 RecFlow Feather 并写入按日分区的 Parquet 快照，iPinYou 按竞价编号关联日志。既有工具网关装配只读取证适配器。D 组通过既有 Temporal 流程和 PostgreSQL 归档，A–C 组由评测层复用 DeepSeek 和适用的取证能力。对照运行绑定独立 OpenSearch 知识版本，冻结结果存于仓库外工作区。 [复现与口径](./docs/benchmark.md)
+
 - **模型调用。** 三个 Agent 通过 Temporal Activity 请求 DeepSeek 官方 Chat Completions API，API 基地址为 `https://api.deepseek.com`，`model` 为 `deepseek-flash`。模型返回的工具调用交给工具网关执行，任务计划、实验单和报告由 Pydantic 校验。思考模式下进行多轮工具调用时，按 API 约定回传 `reasoning_content`。诊断准确率和推理时延用原有案例回放验证。 [DeepSeek API 接入](https://api-docs.deepseek.com/) · [思考模式与工具调用](https://api-docs.deepseek.com/zh-cn/guides/thinking_mode/)
 - **持久化。** PostgreSQL 保存业务状态与产物，Temporal 用独立的 PostgreSQL 库保存工作流状态和历史。 [Temporal 持久化](https://docs.temporal.io/temporal-service/persistence)
 - **平台接口。** 三套既有平台的接口契约尚未提供，实验分流与停止、线上变更与回滚都依赖其相应接口。实验启动、处置和回滚使用稳定操作标识，通过平台的幂等接口或可核验的执行状态处理重试。 [Temporal Activity 幂等性](https://docs.temporal.io/activities)

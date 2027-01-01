@@ -201,14 +201,28 @@ class Store:
         async with await self.connect() as conn:
             task = await self._task(conn, task_id, lock=True)
             if task.status == Status.ANALYZING:
+                if report.diagnosis:
+                    evidence = await (
+                        await conn.execute(
+                            "SELECT payload FROM evidence WHERE task_id = %s", (task_id,)
+                        )
+                    ).fetchall()
+                    self._check_diagnosis_evidence(value, evidence)
                 await conn.execute(
                     """INSERT INTO reports (task_id, payload) VALUES (%s, %s)
                     ON CONFLICT (task_id) DO NOTHING""",
                     (task_id, Jsonb(value)),
                 )
             stored = await self._report(conn, task_id)
-            if stored is None or stored["payload"] != value:
+            if stored is None or Report.model_validate(stored["payload"]) != report:
                 raise ValueError("A different report is already bound to this task")
+
+    @staticmethod
+    def _check_diagnosis_evidence(report, evidence):
+        if report.get("diagnosis"):
+            available = {row["payload"].get("evidence_id") for row in evidence}
+            if any(not set(finding["evidence_ids"]) <= available for finding in report["diagnosis"]):
+                raise ValueError("Diagnosis references evidence outside the task")
 
     async def _report(self, conn, task_id: UUID):
         return await (
@@ -232,10 +246,13 @@ class Store:
             if report is None:
                 raise ValueError("Cannot archive without a report")
             rows = await (
-                await conn.execute("SELECT stage FROM evidence WHERE task_id = %s", (task_id,))
+                await conn.execute(
+                    "SELECT stage, payload FROM evidence WHERE task_id = %s", (task_id,)
+                )
             ).fetchall()
             if Counter(row["stage"] for row in rows) != Counter(stages):
                 raise ValueError("Cannot archive with incomplete evidence associations")
+            self._check_diagnosis_evidence(report["payload"], rows)
             documents = await (
                 await conn.execute(
                     "SELECT document_id, version FROM task_documents WHERE task_id = %s",
@@ -248,11 +265,15 @@ class Store:
             outcomes = None
             if len(targets) > 1:
                 entries = (report["payload"]["experiment"] or {}).get("orders", [])
-                outcomes = {(item["document_id"], item["version"]): item for item in entries}
+                outcomes = {
+                    (item["document_id"], item["version"]): item for item in entries
+                }
                 if len(entries) != len(targets) or set(outcomes) != {
                     (str(document_id), version) for document_id, version in expected
                 }:
-                    raise ValueError("The report must account for every experiment order")
+                    raise ValueError(
+                        "The report must account for every experiment order"
+                    )
             for target in targets:
                 if target.task_id != task_id:
                     raise ValueError("Approval target belongs to a different task")
@@ -278,9 +299,12 @@ class Store:
                     result = outcome.get("result")
                 if approval["approved"] and (
                     result is None
-                    or document["status"] not in (DocumentStatus.COMPLETED, DocumentStatus.EXECUTED)
+                    or document["status"]
+                    not in (DocumentStatus.COMPLETED, DocumentStatus.EXECUTED)
                 ):
-                    raise ValueError("Cannot archive before the approved operation has finished")
+                    raise ValueError(
+                        "Cannot archive before the approved operation has finished"
+                    )
             await self._set_status(conn, task.advance(Status.ARCHIVED))
 
     async def read_report(self, task_id: UUID, caller: str) -> Report:

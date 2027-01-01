@@ -70,6 +70,7 @@ class QwenEmbedding:
 
 class KnowledgeBase:
     _alias = "ad-funnel-knowledge"
+    _incorporates_reviews = True
 
     def __init__(self, store: Store, search: httpx.AsyncClient, embedding: QwenEmbedding):
         self._store = store
@@ -81,40 +82,62 @@ class KnowledgeBase:
             raise ValueError("Invalid knowledge version")
         return f"{self._alias}-{version}"
 
+    @staticmethod
+    def _fragment_id(document: Document, number: int) -> str:
+        return hashlib.sha256(
+            json.dumps(
+                [document.kind, document.source, document.source_version, number],
+                ensure_ascii=False,
+            ).encode()
+        ).hexdigest()
+
     async def ingest(
         self, documents: tuple[Document, ...], *, findings: tuple[Document, ...] = ()
     ) -> str:
         unique = {}
         for item in documents:
             if item.source.startswith(CASE_REVIEW_SOURCE_PREFIX):
-                raise ValueError("Reviewed case sources must arrive through approved review")
+                raise ValueError(
+                    "Reviewed case sources must arrive through approved review"
+                )
             key = (item.kind, item.source, item.source_version)
             if key in unique and unique[key] != item:
                 raise ValueError("A source version has conflicting inputs")
             unique[key] = item
-        async with await self._store.connect() as conn:
-            previously_received = await (
-                await conn.execute(
-                    """SELECT DISTINCT entry
-                    FROM knowledge_versions, LATERAL jsonb_array_elements(manifest) AS corpus(entry)
-                    WHERE entry->>'kind' = 'case' AND entry->>'source_version' = 'review'
-                    AND starts_with(entry->>'source', %s)""",
-                    (CASE_REVIEW_SOURCE_PREFIX,),
-                )
-            ).fetchall()
-        approved = (Document.model_validate(row["entry"]) for row in previously_received)
+        previously_received = ()
+        if self._incorporates_reviews:
+            async with await self._store.connect() as conn:
+                previously_received = await (
+                    await conn.execute(
+                        """SELECT DISTINCT entry
+                        FROM knowledge_versions, LATERAL jsonb_array_elements(manifest) AS corpus(entry)
+                        WHERE entry->>'kind' = 'case' AND entry->>'source_version' = 'review'
+                        AND starts_with(entry->>'source', %s)""",
+                        (CASE_REVIEW_SOURCE_PREFIX,),
+                    )
+                ).fetchall()
+        elif findings:
+            raise ValueError("Benchmark knowledge accepts only its curated corpus")
+        approved = (
+            Document.model_validate(row["entry"]) for row in previously_received
+        )
         for finding in (*approved, *findings):
             unique[(finding.kind, finding.source, finding.source_version)] = finding
         if not unique:
             raise ValueError("A corpus requires at least one document")
         manifest = [item.model_dump(mode="json") for _, item in sorted(unique.items())]
-        version = hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()
+        version = hashlib.sha256(
+            json.dumps(manifest, sort_keys=True).encode()
+        ).hexdigest()
         index = self._index(version)
         async with await self._store.connect() as conn:
-            await conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (version,))
+            await conn.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (version,)
+            )
             exists = await (
                 await conn.execute(
-                    "SELECT version FROM knowledge_versions WHERE version = %s", (version,)
+                    "SELECT version FROM knowledge_versions WHERE version = %s",
+                    (version,),
                 )
             ).fetchone()
             status = await self._search.head(f"/{index}")
@@ -156,20 +179,21 @@ class KnowledgeBase:
             (await self._search.post(f"/{index}/_refresh")).raise_for_status()
         return version
 
-    async def _index_document(self, conn, version: str, index: str, document: Document) -> None:
+    async def _index_document(
+        self, conn, version: str, index: str, document: Document
+    ) -> None:
         text = re.sub(r"\s+", " ", document.text).strip()
-        fragments = [text[position : position + 1500] for position in range(0, len(text), 1400)]
+        fragments = [
+            text[position : position + 1500] for position in range(0, len(text), 1400)
+        ]
         for start in range(0, len(fragments), 16):
             batch = fragments[start : start + 16]
             vectors = await self._embedding.encode(batch)
             lines = []
-            for number, (fragment, vector) in enumerate(zip(batch, vectors, strict=True), start):
-                identifier = hashlib.sha256(
-                    json.dumps(
-                        [document.kind, document.source, document.source_version, number],
-                        ensure_ascii=False,
-                    ).encode()
-                ).hexdigest()
+            for number, (fragment, vector) in enumerate(
+                zip(batch, vectors, strict=True), start
+            ):
+                identifier = self._fragment_id(document, number)
                 await conn.execute(
                     """INSERT INTO knowledge_fragments VALUES (%s, %s, %s, %s, %s, %s)
                     ON CONFLICT DO NOTHING""",

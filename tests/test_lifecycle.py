@@ -187,6 +187,94 @@ def _model_handler(branch, multiple, plan_status):
 
 
 @pytest.mark.integration
+async def test_offline_snapshot_diagnosis_archives_even_if_model_requests_remediation(
+    isolated_store, ipinyou_snapshot,
+):
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+
+    from ad_funnel.agents.orchestrator import AnalysisPlan, DiagnosisContext
+    from ad_funnel.api import router
+    from ad_funnel.artifacts.task import AdStage
+    from ad_funnel.composition import _OfflineIdentity
+    from ad_funnel.datasets.adapters import DatasetPlatformAdapter, ObservationQuery
+
+    snapshot, current, baseline = ipinyou_snapshot
+    scope = ("offline-case",)
+    metrics = ("ctr",)
+    query = ObservationQuery(snapshot, current, baseline, "3358", metrics, "region")
+    context = DiagnosisContext(
+        plan=AnalysisPlan(start=current.start, end=current.end, metrics=metrics,
+                          comparison="comparison", stages=(AdStage.BIDDING,)),
+        initial_summary={"totals": {}},
+    )
+    identity = _OfflineIdentity([scope])
+    offline = FastAPI(exception_handlers=app.exception_handlers)
+    offline.include_router(router)
+    offline.state.task_queue = f"ad-funnel-offline-test-{uuid4().hex}"
+
+    async def search(query_text, *, limit, version=None):
+        assert version == "fixed-version"
+        assert query_text and limit > 0
+        return ()
+
+    async def unused_plan():
+        pytest.fail("Offline plan must be bound before dispatch")
+
+    offline.state.knowledge = SimpleNamespace(search=search)
+    if address := os.getenv("AD_FUNNEL_TEST_TEMPORAL_ADDRESS"):
+        environment = WorkflowEnvironment.from_client(
+            await Client.connect(address, data_converter=pydantic_data_converter)
+        )
+    else:
+        environment = await WorkflowEnvironment.start_time_skipping(
+            data_converter=pydantic_data_converter
+        )
+    adapter = DatasetPlatformAdapter(
+        {scope: query},
+        frozenset({Operation.METRIC_SLICES, Operation.LINK_TRACES, Operation.MODEL_BASELINE}),
+    )
+    async with (
+        environment,
+        httpx.AsyncClient(
+            transport=httpx.MockTransport(_model_handler("remediation", False, unused_plan))
+        ) as model,
+        httpx.AsyncClient() as opensearch,
+        _services(
+            offline, isolated_store, environment.client, model, opensearch, "test", identity,
+            {Platform.RECOMMENDATION: adapter, Platform.ENGINEERING: adapter},
+            diagnosis_context={scope: context}, knowledge_version="fixed-version",
+        ),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=offline), base_url="http://offline",
+            headers={"Authorization": f"Bearer {identity.token}"},
+        ) as client,
+    ):
+        submitted = await client.post(
+            "/tasks/engineering_question", json={"objective": "Compare CTR", "scope": scope},
+        )
+        assert submitted.status_code == 202
+        task_id = submitted.json()["task_id"]
+        async with asyncio.timeout(45):
+            await environment.client.get_workflow_handle(task_id).result()
+        assert (await client.get(f"/tasks/{task_id}/approval")).status_code == 404
+        report = (await client.get(f"/tasks/{task_id}/report")).json()
+        assert report["remediation"] is None
+        case, = await offline.state.evaluation.sample(1)
+        assert {item["operation"] for item in case["tools"]} == {
+            "metric_slices", "link_traces", "model_baseline",
+        }
+        assert any(
+            slice_["value"] == 0.25 and slice_["evidence_id"]
+            for call in case["tools"] if call["result"] and call["operation"] == "metric_slices"
+            for slice_ in call["result"]["slices"]
+        )
+        replay = await offline.state.evaluation.replay(case["task_id"])
+        assert replay["replay"]["missing_recordings"] == []
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize(
     ("branch", "source", "decision", "guardrail_triggered", "multiple"),
     [
